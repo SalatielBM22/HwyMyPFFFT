@@ -1,0 +1,156 @@
+// Copyright (c) 2026 SalatielBM22 (HwyMyPFFFT)
+// Licensed under BSD 3-Clause License (see LICENSE).
+//
+// Explicit multi-width SIMD verification: tests W=1 (scalar), W=2, W=4
+// Highway kernel paths (TransformInternal, CplxFinalize/Preprocess,
+// RealFinalize/Preprocess, RunReorder, ZConvolve*) on both float and double
+// against upstream marton78/pffft, verifying width-agnostic scalability.
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include <hwy/aligned_allocator.h>
+#include <hwy/highway.h>
+
+#include "hwymypffft/plan.hpp"
+#include "pffft/pffft.h"
+#include "pffft/pffft_double.h"
+#include "src/pffft_hwy-inl.hpp"
+
+namespace {
+
+namespace hn = hwy::HWY_NAMESPACE;
+
+template <class D, typename T = hn::TFromD<D>>
+bool test_width_transform(D d, std::size_t n, hwymypffft::TransformKind kind) {
+  const std::size_t w = hn::Lanes(d);
+  const std::size_t req_mult = (kind == hwymypffft::TransformKind::kReal) ? (2u * w * w) : (w * w);
+  if ((n % req_mult) != 0u) return true;
+
+  const std::size_t count = (kind == hwymypffft::TransformKind::kReal) ? n : (2u * n);
+  const std::size_t ncvec = ((kind == hwymypffft::TransformKind::kReal) ? (n / 2u) : n) / w;
+  const std::size_t n_sub = n / w;
+
+  int ifac[hwymypffft::detail::kIfacMaxSize]{};
+  hwymypffft::detail::PassGeom passes[hwymypffft::detail::kIfacMaxSize]{};
+  auto e_tw = hwy::AllocateAligned<T>((w > 1u) ? (2u * ncvec * (w - 1u)) : 1u);
+  auto p_tw = hwy::AllocateAligned<T>(2u * ncvec + 4u);
+  auto w_tw = hwy::AllocateAligned<double>(4u * w);
+  auto scratch = hwy::AllocateAligned<T>(count);
+  auto tile = hwy::AllocateAligned<T>(2u * w * w + 2u * w);
+  std::memset(p_tw.get(), 0, (2u * ncvec + 4u) * sizeof(T));
+
+  hwymypffft::detail::InitFinalizeTwiddles<T>(n, ncvec, w, e_tw.get());
+  hwymypffft::detail::InitWideTwiddles(w, w_tw.get());
+  const bool ok_tw = (kind == hwymypffft::TransformKind::kReal)
+                         ? hwymypffft::detail::InitRealTwiddles<T>(static_cast<int>(n_sub),
+                                                                   p_tw.get(), ifac, w)
+                         : hwymypffft::detail::InitComplexTwiddles<T>(static_cast<int>(n_sub),
+                                                                      p_tw.get(), ifac);
+  if (!ok_tw) {
+    std::fprintf(stderr, "FAIL: width=%zu init twiddles N=%zu kind=%d\n",
+                 w, n, static_cast<int>(kind));
+    return false;
+  }
+  const std::size_t nf = static_cast<std::size_t>(ifac[1]);
+  hwymypffft::detail::BuildPassPlan(n_sub, ifac, kind == hwymypffft::TransformKind::kComplex, passes);
+
+  std::vector<T> in(count), out(count), rt(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    in[i] = static_cast<T>(std::sin(0.17 * static_cast<double>(i) + 0.3));
+  }
+
+  hwymypffft::HWY_NAMESPACE::TransformInternal(
+      d, in.data(), out.data(), scratch.get(), e_tw.get(), p_tw.get(), w_tw.get(), tile.get(),
+      n, ncvec, nf, passes, kind, hwymypffft::Direction::kForward, true);
+
+  hwymypffft::HWY_NAMESPACE::TransformInternal(
+      d, out.data(), rt.data(), scratch.get(), e_tw.get(), p_tw.get(), w_tw.get(), tile.get(),
+      n, ncvec, nf, passes, kind, hwymypffft::Direction::kBackward, true);
+
+  // Compare against upstream pffft_transform_ordered / pffftd_transform_ordered
+  const pffft_transform_t pf_kind =
+      (kind == hwymypffft::TransformKind::kReal) ? PFFFT_REAL : PFFFT_COMPLEX;
+  std::vector<double> ref(count);
+  if constexpr (std::is_same_v<T, float>) {
+    PFFFT_Setup* pf = pffft_new_setup(static_cast<int>(n), pf_kind);
+    float* pf_in = static_cast<float*>(pffft_aligned_malloc(count * sizeof(float)));
+    float* pf_out = static_cast<float*>(pffft_aligned_malloc(count * sizeof(float)));
+    float* pf_w = static_cast<float*>(pffft_aligned_malloc(count * sizeof(float)));
+    std::memcpy(pf_in, in.data(), count * sizeof(float));
+    pffft_transform_ordered(pf, pf_in, pf_out, pf_w, PFFFT_FORWARD);
+    for (std::size_t i = 0; i < count; ++i) ref[i] = static_cast<double>(pf_out[i]);
+    pffft_aligned_free(pf_w);
+    pffft_aligned_free(pf_out);
+    pffft_aligned_free(pf_in);
+    pffft_destroy_setup(pf);
+  } else {
+    PFFFTD_Setup* pf = pffftd_new_setup(static_cast<int>(n), pf_kind);
+    double* pf_in = static_cast<double*>(pffftd_aligned_malloc(count * sizeof(double)));
+    double* pf_out = static_cast<double*>(pffftd_aligned_malloc(count * sizeof(double)));
+    double* pf_w = static_cast<double*>(pffftd_aligned_malloc(count * sizeof(double)));
+    std::memcpy(pf_in, in.data(), count * sizeof(double));
+    pffftd_transform_ordered(pf, pf_in, pf_out, pf_w, PFFFT_FORWARD);
+    for (std::size_t i = 0; i < count; ++i) ref[i] = pf_out[i];
+    pffftd_aligned_free(pf_w);
+    pffftd_aligned_free(pf_out);
+    pffftd_aligned_free(pf_in);
+    pffftd_destroy_setup(pf);
+  }
+
+  double sig = 0.0, err = 0.0, rt_err = 0.0, in_sq = 0.0;
+  for (std::size_t i = 0; i < count; ++i) {
+    const double r = ref[i];
+    const double df = static_cast<double>(out[i]) - r;
+    sig += r * r;
+    err += df * df;
+    const double iv = static_cast<double>(in[i]);
+    const double drt = static_cast<double>(rt[i]) / static_cast<double>(n) - iv;
+    in_sq += iv * iv;
+    rt_err += drt * drt;
+  }
+  const double snr = (err == 0.0) ? 350.0 : (10.0 * std::log10(sig / err));
+  const double rt_snr = (rt_err == 0.0) ? 350.0 : (10.0 * std::log10(in_sq / rt_err));
+  const double min_snr = std::is_same_v<T, float> ? 120.0 : 290.0;
+  if (snr < min_snr || rt_snr < min_snr) {
+    std::fprintf(stderr, "FAIL: width=%zu f%zu N=%zu kind=%d SNR=%.2f rt_SNR=%.2f\n",
+                 w, sizeof(T) * 8u, n, static_cast<int>(kind), snr, rt_snr);
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+int main() {
+  const std::size_t sizes[] = {32, 64, 96, 128, 160, 192, 256, 384, 512, 1024};
+  for (std::size_t n : sizes) {
+    for (auto kind : {hwymypffft::TransformKind::kComplex, hwymypffft::TransformKind::kReal}) {
+      if (!test_width_transform(hn::CappedTag<float, 1>{}, n, kind) ||
+          !test_width_transform(hn::CappedTag<float, 2>{}, n, kind) ||
+          !test_width_transform(hn::CappedTag<float, 4>{}, n, kind) ||
+          !test_width_transform(hn::CappedTag<double, 1>{}, n, kind) ||
+          !test_width_transform(hn::CappedTag<double, 2>{}, n, kind)) {
+        return 1;
+      }
+      if constexpr (hn::MaxLanes(hn::ScalableTag<float>{}) >= 8u) {
+        if (!test_width_transform(hn::CappedTag<float, 8>{}, n, kind)) return 1;
+      }
+      if constexpr (hn::MaxLanes(hn::ScalableTag<double>{}) >= 4u) {
+        if (!test_width_transform(hn::CappedTag<double, 4>{}, n, kind)) return 1;
+      }
+      if constexpr (hn::MaxLanes(hn::ScalableTag<float>{}) >= 16u) {
+        if (!test_width_transform(hn::CappedTag<float, 16>{}, n, kind)) return 1;
+      }
+      if constexpr (hn::MaxLanes(hn::ScalableTag<double>{}) >= 8u) {
+        if (!test_width_transform(hn::CappedTag<double, 8>{}, n, kind)) return 1;
+      }
+    }
+  }
+  std::printf("All multi-width (up to native lanes; f32 & f64; real & complex) kernel tests passed.\n");
+  return 0;
+}

@@ -1,7 +1,23 @@
 // Copyright (c) 2026 SalatielBM22 (HwyMyPFFFT)
-// Based on marton78/pffft (BSD 3-Clause License).
+// Copyright (c) 2020-2026 Márton Danóczy (marton78/pffft)
+// Copyright (c) 2013 Julien Pommier (pommier@modartt.com)
+// Licensed under BSD 3-Clause License (see LICENSE).
+//
+// Core Google Highway SIMD primitives for HwyMyPFFFT:
+// - FMA complex arithmetic (matching pffft VCPLXMUL / VCPLXMULCONJ / SVMADD / SVMSUB)
+// - 128-bit-block-safe 2x2, 4x4, and 8x8 in-register transposes
+// - VLA-safe tiled transpose fallback for lanes >= 16 (AVX-512 f32, SVE/RVV)
 
-// Include-guarded per Highway target pass (no #pragma once).
+#if defined(HWYMYPFFFT_KERNELS_SIMD_OPS_INL_HPP_) == defined(HWY_TARGET_TOGGLE)
+#ifdef HWYMYPFFFT_KERNELS_SIMD_OPS_INL_HPP_
+#undef HWYMYPFFFT_KERNELS_SIMD_OPS_INL_HPP_
+#else
+#define HWYMYPFFFT_KERNELS_SIMD_OPS_INL_HPP_
+#endif
+
+#include <cstddef>
+#include <cstdint>
+
 #include <hwy/highway.h>
 
 HWY_BEFORE_NAMESPACE();
@@ -10,13 +26,79 @@ namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
 
-// Complex multiply using native Highway FMA primitives:
+// Unaligned vector load/store indexed in units of `hn::Lanes(d)`.
+// Safe for arbitrary caller buffers aligned only to alignof(T).
+template <class D, typename T = hn::TFromD<D>>
+HWY_INLINE hn::VFromD<D> VLoad(D d, const T* ptr, std::size_t vec_idx) noexcept {
+  return hn::LoadU(d, ptr + vec_idx * hn::Lanes(d));
+}
+
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void VStore(V v, D d, T* ptr, std::size_t vec_idx) noexcept {
+  hn::StoreU(v, d, ptr + vec_idx * hn::Lanes(d));
+}
+
+// c + scalar * v  (matches pffft SVMADD(f, v, c))
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE V SvmAdd(D d, T scalar, V v, V c) noexcept {
+  return hn::MulAdd(hn::Set(d, scalar), v, c);
+}
+
+// c - scalar * v  (matches pffft SVMSUB(f, v, c) = c - f * v)
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE V SvmSub(D d, T scalar, V v, V c) noexcept {
+  return hn::NegMulAdd(hn::Set(d, scalar), v, c);
+}
+
+// Compile-time sign-directed add/sub (matches pffft VADD_FSIGN / VSUB_FSIGN).
+template <int kFsign, class V>
+HWY_INLINE V AddFsign(V a, V b) noexcept {
+  if constexpr (kFsign < 0) {
+    return hn::Sub(a, b);
+  } else {
+    return hn::Add(a, b);
+  }
+}
+
+template <int kFsign, class V>
+HWY_INLINE V SubFsign(V a, V b) noexcept {
+  if constexpr (kFsign < 0) {
+    return hn::Add(a, b);
+  } else {
+    return hn::Sub(a, b);
+  }
+}
+
+// Complex multiply using native Highway FMA primitives (safe when out aliases a):
 //   out_re = ar * br - ai * bi
 //   out_im = ar * bi + ai * br
 template <class D, class V = hn::VFromD<D>>
-HWY_INLINE void ComplexMul(D /*d*/, V ar, V ai, V br, V bi, V& out_re, V& out_im) {
+HWY_INLINE void ComplexMul(D /*d*/, V ar, V ai, V br, V bi, V& out_re, V& out_im) noexcept {
+  const V tmp = hn::Mul(ar, bi);
   out_re = hn::NegMulAdd(ai, bi, hn::Mul(ar, br));
-  out_im = hn::MulAdd(ai, br, hn::Mul(ar, bi));
+  out_im = hn::MulAdd(ai, br, tmp);
+}
+
+// Conjugate complex multiply (matches pffft VCPLXMULCONJ, safe when out aliases a):
+//   out_re = ar * br + ai * bi
+//   out_im = ai * br - ar * bi
+template <class D, class V = hn::VFromD<D>>
+HWY_INLINE void ComplexMulConj(D /*d*/, V ar, V ai, V br, V bi, V& out_re, V& out_im) noexcept {
+  const V tmp = hn::Mul(ai, bi);
+  out_im = hn::NegMulAdd(ar, bi, hn::Mul(ai, br));
+  out_re = hn::MulAdd(ar, br, tmp);
+}
+
+// Complex multiply with compile-time imaginary sign on twiddle (br + i * kFsign * bi):
+//   kFsign < 0: out = a * conj(b)
+//   kFsign > 0: out = a * b
+template <int kFsign, class D, class V = hn::VFromD<D>>
+HWY_INLINE void ComplexMulFsign(D d, V& ar, V& ai, V br, V bi) noexcept {
+  if constexpr (kFsign < 0) {
+    ComplexMulConj(d, ar, ai, br, bi, ar, ai);
+  } else {
+    ComplexMul(d, ar, ai, br, bi, ar, ai);
+  }
 }
 
 // Complex multiply-accumulate with scalar gain:
@@ -24,7 +106,7 @@ HWY_INLINE void ComplexMul(D /*d*/, V ar, V ai, V br, V bi, V& out_re, V& out_im
 //   acc_im += scale * (ar * bi + ai * br)
 template <class D, class V = hn::VFromD<D>>
 HWY_INLINE void ComplexMulAccScaled(D d, V ar, V ai, V br, V bi, V vscale,
-                                    V& acc_re, V& acc_im) {
+                                    V& acc_re, V& acc_im) noexcept {
   V prod_re;
   V prod_im;
   ComplexMul(d, ar, ai, br, bi, prod_re, prod_im);
@@ -37,7 +119,7 @@ HWY_INLINE void ComplexMulAccScaled(D d, V ar, V ai, V br, V bi, V vscale,
 //   out_im = scale * (ar * bi + ai * br)
 template <class D, class V = hn::VFromD<D>>
 HWY_INLINE void ComplexMulScaled(D d, V ar, V ai, V br, V bi, V vscale,
-                                 V& out_re, V& out_im) {
+                                 V& out_re, V& out_im) noexcept {
   V prod_re;
   V prod_im;
   ComplexMul(d, ar, ai, br, bi, prod_re, prod_im);
@@ -45,6 +127,129 @@ HWY_INLINE void ComplexMulScaled(D d, V ar, V ai, V br, V bi, V vscale,
   out_im = hn::Mul(prod_im, vscale);
 }
 
+// 2x2 in-register transpose (for lanes == 2, e.g. 128-bit double on NEON/SSE2/WASM).
+template <class D, class V = hn::VFromD<D>>
+HWY_INLINE void Transpose2x2([[maybe_unused]] D d,
+                             [[maybe_unused]] V& r0,
+                             [[maybe_unused]] V& r1) noexcept {
+  if constexpr (hn::MaxLanes(D{}) >= 2u) {
+    const V t0 = hn::InterleaveLower(d, r0, r1);
+    const V t1 = hn::InterleaveUpper(d, r0, r1);
+    r0 = t0;
+    r1 = t1;
+  }
+}
+
+// 4x4 in-register transpose (for lanes == 4):
+// Respects Highway's 128-bit-block semantics for BOTH:
+//   - float (4 x 32b = 128b = 1 block): NEON, SSE4.2, WASM128, CappedTag<float, 4>
+//   - double (4 x 64b = 256b = 2 blocks): AVX2, SVE-256, CappedTag<double, 4>
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void Transpose4x4([[maybe_unused]] D d,
+                             [[maybe_unused]] V& r0,
+                             [[maybe_unused]] V& r1,
+                             [[maybe_unused]] V& r2,
+                             [[maybe_unused]] V& r3) noexcept {
+  if constexpr (hn::MaxLanes(D{}) >= 4u) {
+    const V t0 = hn::InterleaveLower(d, r0, r1);
+    const V t1 = hn::InterleaveUpper(d, r0, r1);
+    const V t2 = hn::InterleaveLower(d, r2, r3);
+    const V t3 = hn::InterleaveUpper(d, r2, r3);
+    if constexpr (sizeof(T) == 4) {
+      // 1 block of 128 bits: t0=[r00,r10,r01,r11], t1=[r02,r12,r03,r13]
+      r0 = hn::ConcatLowerLower(d, t2, t0);
+      r1 = hn::ConcatUpperUpper(d, t2, t0);
+      r2 = hn::ConcatLowerLower(d, t3, t1);
+      r3 = hn::ConcatUpperUpper(d, t3, t1);
+    } else {
+      // 2 blocks of 128 bits (AVX2 double): t0=[r00,r10|r02,r12], t1=[r01,r11|r03,r13]
+      r0 = hn::ConcatLowerLower(d, t2, t0);
+      r1 = hn::ConcatLowerLower(d, t3, t1);
+      r2 = hn::ConcatUpperUpper(d, t2, t0);
+      r3 = hn::ConcatUpperUpper(d, t3, t1);
+    }
+  }
+}
+
+// 8x8 in-register transpose (for lanes == 8):
+// Respects Highway's 128-bit-block semantics for BOTH:
+//   - float (8 x 32b = 256b = 2 blocks): AVX2 float, SVE-256 float
+//   - double (8 x 64b = 512b = 4 blocks): AVX-512 double, SVE-512 double
+// Staged to keep live register footprint <= 12 vector regs on AVX2 (16 YMM).
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void Transpose8x8([[maybe_unused]] D d,
+                             [[maybe_unused]] V& r0,
+                             [[maybe_unused]] V& r1,
+                             [[maybe_unused]] V& r2,
+                             [[maybe_unused]] V& r3,
+                             [[maybe_unused]] V& r4,
+                             [[maybe_unused]] V& r5,
+                             [[maybe_unused]] V& r6,
+                             [[maybe_unused]] V& r7) noexcept {
+  if constexpr (hn::MaxLanes(D{}) >= 8u) {
+    if constexpr (sizeof(T) == 4) {
+      // 2 blocks of 4 floats (256-bit)
+      const hn::Repartition<std::uint64_t, D> d64;
+      const V a0 = hn::InterleaveLower(d, r0, r1);
+      const V a1 = hn::InterleaveUpper(d, r0, r1);
+      const V a2 = hn::InterleaveLower(d, r2, r3);
+      const V a3 = hn::InterleaveUpper(d, r2, r3);
+      const V b0 = hn::BitCast(d, hn::InterleaveLower(d64, hn::BitCast(d64, a0), hn::BitCast(d64, a2)));
+      const V b1 = hn::BitCast(d, hn::InterleaveUpper(d64, hn::BitCast(d64, a0), hn::BitCast(d64, a2)));
+      const V b2 = hn::BitCast(d, hn::InterleaveLower(d64, hn::BitCast(d64, a1), hn::BitCast(d64, a3)));
+      const V b3 = hn::BitCast(d, hn::InterleaveUpper(d64, hn::BitCast(d64, a1), hn::BitCast(d64, a3)));
+
+      const V a4 = hn::InterleaveLower(d, r4, r5);
+      const V a5 = hn::InterleaveUpper(d, r4, r5);
+      const V a6 = hn::InterleaveLower(d, r6, r7);
+      const V a7 = hn::InterleaveUpper(d, r6, r7);
+      const V b4 = hn::BitCast(d, hn::InterleaveLower(d64, hn::BitCast(d64, a4), hn::BitCast(d64, a6)));
+      const V b5 = hn::BitCast(d, hn::InterleaveUpper(d64, hn::BitCast(d64, a4), hn::BitCast(d64, a6)));
+      const V b6 = hn::BitCast(d, hn::InterleaveLower(d64, hn::BitCast(d64, a5), hn::BitCast(d64, a7)));
+      const V b7 = hn::BitCast(d, hn::InterleaveUpper(d64, hn::BitCast(d64, a5), hn::BitCast(d64, a7)));
+
+      r0 = hn::ConcatLowerLower(d, b4, b0);
+      r1 = hn::ConcatLowerLower(d, b5, b1);
+      r2 = hn::ConcatLowerLower(d, b6, b2);
+      r3 = hn::ConcatLowerLower(d, b7, b3);
+      r4 = hn::ConcatUpperUpper(d, b4, b0);
+      r5 = hn::ConcatUpperUpper(d, b5, b1);
+      r6 = hn::ConcatUpperUpper(d, b6, b2);
+      r7 = hn::ConcatUpperUpper(d, b7, b3);
+    } else {
+      // 4 blocks of 2 doubles (512-bit)
+      const V a0 = hn::InterleaveLower(d, r0, r1);
+      const V a1 = hn::InterleaveUpper(d, r0, r1);
+      const V a2 = hn::InterleaveLower(d, r2, r3);
+      const V a3 = hn::InterleaveUpper(d, r2, r3);
+      const V b0 = hn::InterleaveLowerBlocks(d, a0, a2);
+      const V b1 = hn::InterleaveLowerBlocks(d, a1, a3);
+      const V b2 = hn::InterleaveUpperBlocks(d, a0, a2);
+      const V b3 = hn::InterleaveUpperBlocks(d, a1, a3);
+
+      const V a4 = hn::InterleaveLower(d, r4, r5);
+      const V a5 = hn::InterleaveUpper(d, r4, r5);
+      const V a6 = hn::InterleaveLower(d, r6, r7);
+      const V a7 = hn::InterleaveUpper(d, r6, r7);
+      const V b4 = hn::InterleaveLowerBlocks(d, a4, a6);
+      const V b5 = hn::InterleaveLowerBlocks(d, a5, a7);
+      const V b6 = hn::InterleaveUpperBlocks(d, a4, a6);
+      const V b7 = hn::InterleaveUpperBlocks(d, a5, a7);
+
+      r0 = hn::ConcatLowerLower(d, b4, b0);
+      r1 = hn::ConcatLowerLower(d, b5, b1);
+      r2 = hn::ConcatUpperUpper(d, b4, b0);
+      r3 = hn::ConcatUpperUpper(d, b5, b1);
+      r4 = hn::ConcatLowerLower(d, b6, b2);
+      r5 = hn::ConcatLowerLower(d, b7, b3);
+      r6 = hn::ConcatUpperUpper(d, b6, b2);
+      r7 = hn::ConcatUpperUpper(d, b7, b3);
+    }
+  }
+}
+
 }  // namespace HWY_NAMESPACE
 }  // namespace hwymypffft
 HWY_AFTER_NAMESPACE();
+
+#endif  // HWYMYPFFFT_KERNELS_SIMD_OPS_INL_HPP_

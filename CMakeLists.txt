@@ -33,6 +33,12 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(highway)
 
+# Treat third-party Highway headers as SYSTEM so -Wpedantic stays strict on HwyMyPFFFT only
+get_target_property(_hwy_inc hwy INTERFACE_INCLUDE_DIRECTORIES)
+if(_hwy_inc)
+  set_target_properties(hwy PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_hwy_inc}")
+endif()
+
 # Core HwyMyPFFFT library
 add_library(hwymypffft STATIC
   src/pffft_hwy.cpp
@@ -58,6 +64,7 @@ if(HWYMYPFFFT_STATIC_DISPATCH)
 endif()
 
 if(HWYMYPFFFT_BUILD_C_API)
+  target_sources(hwymypffft PRIVATE src/c_api.cpp)
   target_compile_definitions(hwymypffft PUBLIC HWYMYPFFFT_HAS_C_API=1)
 endif()
 
@@ -106,6 +113,52 @@ if(HWYMYPFFFT_BUILD_TESTS)
   )
   hwymypffft_apply_compile_options(hwymypffft_tests)
   add_test(NAME hwymypffft_smoke COMMAND hwymypffft_tests)
+
+  add_executable(hwymypffft_parity
+    tests/test_parity.cpp
+  )
+  target_link_libraries(hwymypffft_parity
+    PRIVATE
+      HwyMyPFFFT::hwymypffft
+      PFFFT
+  )
+  hwymypffft_apply_compile_options(hwymypffft_parity)
+  add_test(NAME hwymypffft_parity COMMAND hwymypffft_parity)
+
+  add_executable(hwymypffft_ergun
+    tests/test_ergun.cpp
+  )
+  target_link_libraries(hwymypffft_ergun
+    PRIVATE
+      HwyMyPFFFT::hwymypffft
+  )
+  hwymypffft_apply_compile_options(hwymypffft_ergun)
+  add_test(NAME hwymypffft_ergun COMMAND hwymypffft_ergun)
+
+  add_executable(hwymypffft_contract_rt
+    tests/test_contract_rt.cpp
+  )
+  target_link_libraries(hwymypffft_contract_rt
+    PRIVATE
+      HwyMyPFFFT::hwymypffft
+  )
+  hwymypffft_apply_compile_options(hwymypffft_contract_rt)
+  add_test(NAME hwymypffft_contract_rt COMMAND hwymypffft_contract_rt)
+
+  add_executable(hwymypffft_widths
+    tests/test_widths.cpp
+  )
+  target_include_directories(hwymypffft_widths
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+  )
+  target_link_libraries(hwymypffft_widths
+    PRIVATE
+      HwyMyPFFFT::hwymypffft
+      PFFFT
+  )
+  hwymypffft_apply_compile_options(hwymypffft_widths)
+  add_test(NAME hwymypffft_widths COMMAND hwymypffft_widths)
 endif()
 
 if(HWYMYPFFFT_BUILD_BENCHMARKS)

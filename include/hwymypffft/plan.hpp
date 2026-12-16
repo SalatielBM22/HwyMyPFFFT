@@ -48,7 +48,7 @@ class Plan {
 
   struct Impl;
 
-  Plan() noexcept = default;
+  Plan() noexcept;
   ~Plan() noexcept;
 
   Plan(Plan&&) noexcept;
@@ -83,6 +83,14 @@ class Plan {
 
   // Real-time safe execution entry points (zero heap allocations, noexcept).
   // If `scratch` is nullptr, uses the plan's pre-allocated aligned scratch buffer.
+  //
+  // Thread-safety contract:
+  //   A single Plan<T> instance is NOT thread-safe for concurrent execution
+  //   across threads (its internal `scratch` and `tile_scratch` buffers are
+  //   mutated during transform_* and in-place reorder, even when a caller
+  //   supplies an external `scratch` pointer). Create one Plan<T> per worker
+  //   thread or synchronize access externally. `zconvolve_*` is stateless and
+  //   safe for concurrent calls on distinct output buffers.
   [[nodiscard]] Status transform_unordered(const T* input,
                                            UnorderedSpectrumView<T> output,
                                            T* scratch,

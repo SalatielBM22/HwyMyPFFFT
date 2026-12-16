@@ -1,0 +1,29 @@
+{
+  "timestamp_utc": "2026-12-16T08:11:38.385760+00:00",
+  "host": {
+    "system": "Android",
+    "release": "15",
+    "machine": "aarch64",
+    "cpu_pinned": 7,
+    "lscpu": "Architecture:                            aarch64\nCPU op-mode(s):                          32-bit, 64-bit\nByte Order:                              Little Endian\nCPU(s):                                  8\nOn-line CPU(s) list:                     0-7\nVendor ID:                               ARM\nModel name:                              Cortex-A55\nModel:                                   0\nThread(s) per core:                      1\nCore(s) per socket:                      6\nSocket(s):                               1\nStepping:                                r2p0\nCPU(s) scaling MHz:                      50%\nCPU max MHz:                             2000.0000\nCPU min MHz:                             400.0000\nBogoMIPS:                                26.00\nFlags:                                   fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\nModel name:                              Cortex-A78\nModel:                                   0\nThread(s) per core:                      1\nCore(s) per socket:                      2\nSocket(s):                               1\nStepping:                                r1p0\nCPU(s) scaling MHz:                      74%\nCPU max MHz:                             2500.0000\nCPU min MHz:                             450.0000\nBogoMIPS:                                26.00\nFlags:                                   fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\nVulnerability Gather data sampling:      Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Not affected\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; __user pointer sanitization\nVulnerability Spectre v2:                Vulnerable: Unprivileged eBPF enabled\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected"
+  },
+  "toolchain": {
+    "cxx_version": "clang version 21.1.8\nTarget: aarch64-unknown-linux-android24\nThread model: posix\nInstalledDir: <PREFIX>/bin",
+    "cmake_version": "cmake version 4.5.1\n\nCMake suite maintained and supported by Kitware (kitware.com/cmake).",
+    "pffft_hwy_compile_cmd": "<PREFIX>/bin/c++ -DHWYMYPFFFT_HAS_C_API=1 -DHWY_STATIC_DEFINE -I<REPO>/include -I<REPO> -I<REPO>/src -isystem <BUILD>/_deps/highway-src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wpedantic -o CMakeFiles/hwymypffft.dir/src/pffft_hwy.cpp.o -c <REPO>/src/pffft_hwy.cpp"
+  },
+  "revisions": {
+    "hwymypffft_sha": "2518845f050a9f7d3fed433e5d97d3647e86303b",
+    "hwymypffft_dirty": true,
+    "highway_sha": "2607d3b5b0113992fe84d3848859eae13b3b52c1",
+    "pffft_upstream_sha": "4d219e1fa29609b74b6026aa41b902b91d67db1c"
+  },
+  "protocol": {
+    "single_process": true,
+    "interleaving": "Fisher-Yates per round",
+    "rounds": 31,
+    "rt_samples": 2500,
+    "aa_independent_allocation": true,
+    "csv_path": "bench/out/results.csv"
+  }
+}

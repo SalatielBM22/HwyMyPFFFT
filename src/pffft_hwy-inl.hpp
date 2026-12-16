@@ -1,9 +1,22 @@
 // Copyright (c) 2026 SalatielBM22 (HwyMyPFFFT)
+// Copyright (c) 2020-2026 Márton Danóczy (marton78/pffft)
+// Copyright (c) 2013 Julien Pommier (pommier@modartt.com)
+// Licensed under BSD 3-Clause License (see LICENSE).
+//
 // Per-target Google Highway kernel entry points (re-included by foreach_target.h).
 
+#if defined(HWYMYPFFFT_PFFFT_HWY_INL_HPP_) == defined(HWY_TARGET_TOGGLE)
+#ifdef HWYMYPFFFT_PFFFT_HWY_INL_HPP_
+#undef HWYMYPFFFT_PFFFT_HWY_INL_HPP_
+#else
+#define HWYMYPFFFT_PFFFT_HWY_INL_HPP_
+#endif
+
 #include <cstddef>
+#include <cstring>
 
 #include "src/kernels/convolve-inl.hpp"
+#include "src/kernels/finalize-inl.hpp"
 #include "src/kernels/radices_cplx-inl.hpp"
 #include "src/kernels/radices_real-inl.hpp"
 #include "src/kernels/reorder-inl.hpp"
@@ -15,83 +28,215 @@ namespace HWY_NAMESPACE {
 namespace hn = hwy::HWY_NAMESPACE;
 
 template <typename T>
-std::size_t QueryActiveLanes() noexcept {
+std::size_t QueryActiveLanes() {
   const hn::ScalableTag<T> d;
   return hn::Lanes(d);
 }
 
-inline const char* QueryTargetName() noexcept {
+template <typename T>
+std::size_t QueryCapped4Lanes() {
+  const hn::CappedTag<T, 4> d;
+  return hn::Lanes(d);
+}
+
+inline const char* QueryTargetName() {
   return hwy::TargetName(HWY_TARGET);
 }
 
 template <typename T>
-void ZConvolveAccumulateScalable(const T* HWY_RESTRICT a,
-                                  const T* HWY_RESTRICT b,
-                                  T* HWY_RESTRICT out,
+void ZConvolveAccumulateScalable(const T* a,
+                                  const T* b,
+                                  T* out,
                                   std::size_t total_scalars,
-                                  T scale) noexcept {
-  const hn::ScalableTag<T> d;
-  ZConvolveAccumulateKernel(d, a, b, out, total_scalars, scale);
-}
-
-template <typename T>
-void ZConvolveAccumulateCapped4(const T* HWY_RESTRICT a,
-                                const T* HWY_RESTRICT b,
-                                T* HWY_RESTRICT out,
-                                std::size_t total_scalars,
-                                T scale) noexcept {
-  const hn::CappedTag<T, 4> d;
-  ZConvolveAccumulateKernel(d, a, b, out, total_scalars, scale);
-}
-
-template <typename T>
-void ZConvolveNoAccuScalable(const T* HWY_RESTRICT a,
-                             const T* HWY_RESTRICT b,
-                             T* HWY_RESTRICT out,
-                             std::size_t total_scalars,
-                             T scale) noexcept {
-  const hn::ScalableTag<T> d;
-  ZConvolveNoAccuKernel(d, a, b, out, total_scalars, scale);
-}
-
-template <typename T>
-void ZConvolveNoAccuCapped4(const T* HWY_RESTRICT a,
-                           const T* HWY_RESTRICT b,
-                           T* HWY_RESTRICT out,
-                           std::size_t total_scalars,
-                           T scale) noexcept {
-  const hn::CappedTag<T, 4> d;
-  ZConvolveNoAccuKernel(d, a, b, out, total_scalars, scale);
-}
-
-template <typename T>
-Status TransformUnorderedScalable(const T* HWY_RESTRICT in,
-                                  T* HWY_RESTRICT out,
-                                  T* HWY_RESTRICT scratch,
-                                  const T* HWY_RESTRICT twiddles,
-                                  std::size_t n,
                                   TransformKind kind,
-                                  Direction dir) noexcept {
+                                  T scale) {
   const hn::ScalableTag<T> d;
-  if (kind == TransformKind::kReal) {
-    return RunRealPasses(d, in, out, scratch, twiddles, n, dir);
-  }
-  return RunComplexButterflies(d, in, out, scratch, twiddles, n, dir);
+  ZConvolveAccumulateKernel(d, a, b, out, total_scalars, kind, scale);
 }
 
 template <typename T>
-Status TransformUnorderedCapped4(const T* HWY_RESTRICT in,
-                                 T* HWY_RESTRICT out,
-                                 T* HWY_RESTRICT scratch,
-                                 const T* HWY_RESTRICT twiddles,
-                                 std::size_t n,
-                                 TransformKind kind,
-                                 Direction dir) noexcept {
+void ZConvolveAccumulateCapped4(const T* a,
+                                const T* b,
+                                T* out,
+                                std::size_t total_scalars,
+                                TransformKind kind,
+                                T scale) {
   const hn::CappedTag<T, 4> d;
-  if (kind == TransformKind::kReal) {
-    return RunRealPasses(d, in, out, scratch, twiddles, n, dir);
+  ZConvolveAccumulateKernel(d, a, b, out, total_scalars, kind, scale);
+}
+
+template <typename T>
+void ZConvolveNoAccuScalable(const T* a,
+                             const T* b,
+                             T* out,
+                             std::size_t total_scalars,
+                             TransformKind kind,
+                             T scale) {
+  const hn::ScalableTag<T> d;
+  ZConvolveNoAccuKernel(d, a, b, out, total_scalars, kind, scale);
+}
+
+template <typename T>
+void ZConvolveNoAccuCapped4(const T* a,
+                           const T* b,
+                           T* out,
+                           std::size_t total_scalars,
+                           TransformKind kind,
+                           T scale) {
+  const hn::CappedTag<T, 4> d;
+  ZConvolveNoAccuKernel(d, a, b, out, total_scalars, kind, scale);
+}
+
+// Unified transform driver (direct port of marton78/pffft transform_body).
+// Supports forward/backward, ordered/unordered, real/complex, in-place/out-of-place.
+template <class D, typename T = hn::TFromD<D>>
+HWY_INLINE Status TransformInternal(D d,
+                                    const T* input,
+                                    T* output,
+                                    T* scratch,
+                                    const T* e_twiddles,
+                                    const T* pass_twiddles,
+                                    const double* w_twiddles,
+                                    T* tile_scratch,
+                                    std::size_t n,
+                                    std::size_t ncvec,
+                                    std::size_t nf,
+                                    const detail::PassGeom* passes,
+                                    TransformKind kind,
+                                    Direction dir,
+                                    bool ordered) noexcept {
+  const std::size_t w = hn::Lanes(d);
+  const std::size_t total_scalars = (kind == TransformKind::kReal) ? n : (2u * n);
+  const bool nf_odd = (nf & 1u) != 0u;
+  T* buff[2] = {output, scratch};
+  int ib = 0;
+
+  if (w == 1u) {
+    const bool do_reorder = ordered && (kind == TransformKind::kReal);
+    ib = ((nf_odd ? 1 : 0) ^ (do_reorder ? 1 : 0));
+    if (dir == Direction::kForward) {
+      T* res = (kind == TransformKind::kReal)
+                   ? RunRealForwardPasses(d, nf, passes, input, buff[ib], buff[!ib], pass_twiddles)
+                   : RunComplexPasses<-1>(d, nf, passes, input, buff[ib], buff[!ib], pass_twiddles);
+      ib = (res == buff[0]) ? 0 : 1;
+      if (do_reorder) {
+        RunReorder(d, buff[ib], buff[!ib], n, kind, Direction::kForward);
+        ib = !ib;
+      }
+    } else {
+      if (input == buff[ib]) ib = !ib;
+      const T* in_ptr = input;
+      if (do_reorder) {
+        RunReorder(d, input, buff[!ib], n, kind, Direction::kBackward);
+        in_ptr = buff[!ib];
+      }
+      T* res = (kind == TransformKind::kReal)
+                   ? RunRealBackwardPasses(d, nf, passes, in_ptr, buff[ib], buff[!ib], pass_twiddles)
+                   : RunComplexPasses<+1>(d, nf, passes, in_ptr, buff[ib], buff[!ib], pass_twiddles);
+      ib = (res == buff[0]) ? 0 : 1;
+    }
+    if (buff[ib] != output) {
+      std::memcpy(output, buff[ib], total_scalars * sizeof(T));
+    }
+    return Status::kOk;
   }
-  return RunComplexButterflies(d, in, out, scratch, twiddles, n, dir);
+
+  if (dir == Direction::kForward) {
+    ib = (nf_odd ? 0 : 1) ^ (ordered ? 1 : 0);
+    if (kind == TransformKind::kReal) {
+      T* res = RunRealForwardPasses(d, nf, passes, input, buff[ib], buff[!ib], pass_twiddles);
+      ib = (res == buff[0]) ? 0 : 1;
+      RealFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+      ib = !ib;
+    } else {
+      T* tmp = buff[ib];
+      for (std::size_t k = 0; k < ncvec; ++k) {
+        hn::VFromD<D> re;
+        hn::VFromD<D> im;
+        hn::LoadInterleaved2(d, input + 2u * k * w, re, im);
+        VStore(re, d, tmp, 2u * k);
+        VStore(im, d, tmp, 2u * k + 1u);
+      }
+      T* res = RunComplexPasses<-1>(d, nf, passes, tmp, buff[!ib], buff[ib], pass_twiddles);
+      ib = (res == buff[0]) ? 0 : 1;
+      CplxFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+      ib = !ib;
+    }
+    if (ordered) {
+      RunReorder(d, buff[ib], buff[!ib], n, kind, Direction::kForward);
+      ib = !ib;
+    }
+  } else {
+    ib = nf_odd ? 1 : 0;
+    const T* pre_in = input;
+    if (ordered) {
+      if (input == buff[!ib]) ib = !ib;
+      RunReorder(d, input, buff[!ib], n, kind, Direction::kBackward);
+      pre_in = buff[!ib];
+    } else {
+      if (input == buff[ib]) ib = !ib;
+    }
+
+    if (kind == TransformKind::kReal) {
+      RealPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+      T* res = RunRealBackwardPasses(d, nf, passes, buff[ib], buff[0], buff[1], pass_twiddles);
+      ib = (res == buff[0]) ? 0 : 1;
+    } else {
+      CplxPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+      T* res = RunComplexPasses<+1>(d, nf, passes, buff[ib], buff[0], buff[1], pass_twiddles);
+      ib = (res == buff[0]) ? 0 : 1;
+      for (std::size_t k = 0; k < ncvec; ++k) {
+        const auto re = VLoad(d, buff[ib], 2u * k);
+        const auto im = VLoad(d, buff[ib], 2u * k + 1u);
+        hn::StoreInterleaved2(re, im, d, buff[ib] + 2u * k * w);
+      }
+    }
+  }
+
+  if (buff[ib] != output) {
+    std::memcpy(output, buff[ib], total_scalars * sizeof(T));
+  }
+  return Status::kOk;
+}
+
+template <typename T>
+Status TransformScalable(const T* in,
+                         T* out,
+                         T* scratch,
+                         const T* e_twiddles,
+                         const T* pass_twiddles,
+                         const double* w_twiddles,
+                         T* tile_scratch,
+                         std::size_t n,
+                         std::size_t ncvec,
+                         std::size_t nf,
+                         const detail::PassGeom* passes,
+                         TransformKind kind,
+                         Direction dir,
+                         bool ordered) {
+  const hn::ScalableTag<T> d;
+  return TransformInternal(d, in, out, scratch, e_twiddles, pass_twiddles,
+                           w_twiddles, tile_scratch, n, ncvec, nf, passes, kind, dir, ordered);
+}
+
+template <typename T>
+Status TransformCapped4(const T* in,
+                        T* out,
+                        T* scratch,
+                        const T* e_twiddles,
+                        const T* pass_twiddles,
+                        const double* w_twiddles,
+                        T* tile_scratch,
+                        std::size_t n,
+                        std::size_t ncvec,
+                        std::size_t nf,
+                        const detail::PassGeom* passes,
+                        TransformKind kind,
+                        Direction dir,
+                        bool ordered) {
+  const hn::CappedTag<T, 4> d;
+  return TransformInternal(d, in, out, scratch, e_twiddles, pass_twiddles,
+                           w_twiddles, tile_scratch, n, ncvec, nf, passes, kind, dir, ordered);
 }
 
 template <typename T>
@@ -99,7 +244,7 @@ Status ReorderScalable(const T* HWY_RESTRICT in,
                        T* HWY_RESTRICT out,
                        std::size_t n,
                        TransformKind kind,
-                       Direction dir) noexcept {
+                       Direction dir) {
   const hn::ScalableTag<T> d;
   return RunReorder(d, in, out, n, kind, dir);
 }
@@ -109,7 +254,7 @@ Status ReorderCapped4(const T* HWY_RESTRICT in,
                       T* HWY_RESTRICT out,
                       std::size_t n,
                       TransformKind kind,
-                      Direction dir) noexcept {
+                      Direction dir) {
   const hn::CappedTag<T, 4> d;
   return RunReorder(d, in, out, n, kind, dir);
 }
@@ -117,3 +262,5 @@ Status ReorderCapped4(const T* HWY_RESTRICT in,
 }  // namespace HWY_NAMESPACE
 }  // namespace hwymypffft
 HWY_AFTER_NAMESPACE();
+
+#endif  // HWYMYPFFFT_PFFFT_HWY_INL_HPP_
