@@ -1,0 +1,40 @@
+#pragma once
+
+#include <cstdint>
+
+namespace hwymypffft {
+
+enum class Status : std::uint8_t {
+  kOk = 0,
+  kInvalidSize = 1,
+  kNullPointer = 2,
+  kInsufficientScratch = 3,
+  kMisalignedBuffer = 4,
+  kIncompatibleSpectrum = 5,
+  kAllocationFailed = 6,
+  kNotImplemented = 7,
+};
+
+[[nodiscard]] constexpr const char* status_message(Status status) noexcept {
+  switch (status) {
+    case Status::kOk:
+      return "ok";
+    case Status::kInvalidSize:
+      return "invalid transform size (must satisfy N >= 32, N <= 2^26, and factors in {2, 3, 5})";
+    case Status::kNullPointer:
+      return "null buffer pointer";
+    case Status::kInsufficientScratch:
+      return "scratch buffer smaller than plan.scratch_elements()";
+    case Status::kMisalignedBuffer:
+      return "internal or scratch buffer alignment requirement not met";
+    case Status::kIncompatibleSpectrum:
+      return "unordered spectrum metadata does not match target plan";
+    case Status::kAllocationFailed:
+      return "aligned memory allocation failed";
+    case Status::kNotImplemented:
+      return "kernel stage pending port from marton78/pffft";
+  }
+  return "unknown status";
+}
+
+}  // namespace hwymypffft

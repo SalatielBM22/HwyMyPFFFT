@@ -1,0 +1,30 @@
+# Build directories
+/build/
+/build-*/
+/cmake-build-*/
+/.cache/
+compile_commands.json
+
+# Compiled binaries & artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+*.asm
+*.s
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

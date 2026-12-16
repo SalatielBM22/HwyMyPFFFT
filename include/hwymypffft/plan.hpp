@@ -1,0 +1,119 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+#include "hwymypffft/error.hpp"
+#include "hwymypffft/spectrum.hpp"
+
+namespace hwymypffft {
+
+enum class Direction : std::uint8_t {
+  kForward = 0,
+  kBackward = 1,
+};
+
+enum class TransformKind : std::uint8_t {
+  kReal = 0,
+  kComplex = 1,
+};
+
+inline constexpr std::size_t kMinTransformSize = 32;
+inline constexpr std::size_t kMaxTransformSize = (std::size_t{1} << 26);
+
+[[nodiscard]] constexpr bool is_valid_transform_size(std::size_t n,
+                                                     TransformKind kind) noexcept {
+  if (n < kMinTransformSize || n > kMaxTransformSize) {
+    return false;
+  }
+  // PFFFT requires N to be a multiple of 32 for real transforms and 16 for
+  // complex transforms (with overall N >= 32 and prime factors only in {2, 3, 5}).
+  const std::size_t required_multiple = (kind == TransformKind::kReal) ? 32u : 16u;
+  if ((n % required_multiple) != 0) {
+    return false;
+  }
+  std::size_t rem = n;
+  while ((rem % 2u) == 0u) rem /= 2u;
+  while ((rem % 3u) == 0u) rem /= 3u;
+  while ((rem % 5u) == 0u) rem /= 5u;
+  return rem == 1u;
+}
+
+template <typename T>
+class Plan {
+ public:
+  static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>,
+                "hwymypffft::Plan<T> supports only float and double");
+
+  struct Impl;
+
+  Plan() noexcept = default;
+  ~Plan() noexcept;
+
+  Plan(Plan&&) noexcept;
+  Plan& operator=(Plan&&) noexcept;
+
+  Plan(const Plan&) = delete;
+  Plan& operator=(const Plan&) = delete;
+
+  // Fallible factory: allocates aligned twiddle tables and internal scratch once.
+  // Never throws; returns Status::kOk and populates `out_plan` on success.
+  [[nodiscard]] static Status try_create(std::size_t n,
+                                         TransformKind kind,
+                                         Plan& out_plan) noexcept;
+
+  [[nodiscard]] bool is_valid() const noexcept { return impl_ != nullptr; }
+  [[nodiscard]] std::size_t size() const noexcept;
+  [[nodiscard]] TransformKind kind() const noexcept;
+  [[nodiscard]] std::size_t simd_lanes() const noexcept;
+  [[nodiscard]] bool uses_128bit_fallback() const noexcept;
+  [[nodiscard]] std::size_t scratch_elements() const noexcept;
+  [[nodiscard]] std::size_t alignment_bytes() const noexcept;
+  [[nodiscard]] SpectrumLayoutTag spectrum_layout() const noexcept;
+  [[nodiscard]] const char* active_target_name() const noexcept;
+
+  [[nodiscard]] UnorderedSpectrumView<T> bind_spectrum(T* buffer) const noexcept {
+    return UnorderedSpectrumView<T>{buffer, spectrum_layout()};
+  }
+
+  [[nodiscard]] ConstUnorderedSpectrumView<T> bind_spectrum(const T* buffer) const noexcept {
+    return ConstUnorderedSpectrumView<T>{buffer, spectrum_layout()};
+  }
+
+  // Real-time safe execution entry points (zero heap allocations, noexcept).
+  // If `scratch` is nullptr, uses the plan's pre-allocated aligned scratch buffer.
+  [[nodiscard]] Status transform_unordered(const T* input,
+                                           UnorderedSpectrumView<T> output,
+                                           T* scratch,
+                                           Direction dir) const noexcept;
+
+  [[nodiscard]] Status transform_ordered(const T* input,
+                                         T* output,
+                                         T* scratch,
+                                         Direction dir) const noexcept;
+
+  [[nodiscard]] Status reorder(ConstUnorderedSpectrumView<T> input,
+                               T* output,
+                               Direction dir) const noexcept;
+
+  // Accumulates: out += scale * (dft_a * dft_b) in AoSoA unordered layout.
+  [[nodiscard]] Status zconvolve_accumulate(ConstUnorderedSpectrumView<T> dft_a,
+                                            ConstUnorderedSpectrumView<T> dft_b,
+                                            UnorderedSpectrumView<T> out,
+                                            T scale) const noexcept;
+
+  // Overwrites: out = scale * (dft_a * dft_b) in AoSoA unordered layout.
+  [[nodiscard]] Status zconvolve_no_accu(ConstUnorderedSpectrumView<T> dft_a,
+                                         ConstUnorderedSpectrumView<T> dft_b,
+                                         UnorderedSpectrumView<T> out,
+                                         T scale) const noexcept;
+
+ private:
+  std::unique_ptr<Impl> impl_;
+};
+
+extern template class Plan<float>;
+extern template class Plan<double>;
+
+}  // namespace hwymypffft
