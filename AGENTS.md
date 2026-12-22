@@ -21,5 +21,5 @@
 5. **Verification & Benchmarking Discipline:**
    - Gate all PRs/phases on `RelWithDebInfo` with `-DHWYMYPFFFT_ENABLE_SANITIZERS=ON` (ASan + UBSan) and `ctest`.
    - Validate `float` against `marton78/pffft` (`SNR > 120 dB`, Parseval `< 1e-5`) and `double` against `scripts/oracle_mpmath.py` (`dps=50`, 169-bit over quantized input bytes).
-   - Audit hot loops in disassembly (`objdump -dC`) for zero vector spills and zero `vzeroupper` transitions inside inner loops.
+   - Gate hot loops with `scripts/audit_asm.py`: zero `vzeroupper`, calls and indirect branches inside loops; zero vector stack traffic except the entries in `scripts/spill_budget.json`. Never raise a budget entry without a stated reason and a measurement (see `docs/AUDIT.md`).
    - Run single-process Fisher-Yates interleaved rounds with an independent-allocation A/A noise band and per-call tail percentiles (`p50`, `p99`, `p99.9`).

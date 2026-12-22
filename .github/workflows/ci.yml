@@ -21,7 +21,8 @@ env:
 jobs:
   release-dynamic:
     name: Release Dynamic (x86-64 + AVX2 asm audit)
-    runs-on: ubuntu-latest
+    # Pinned: scripts/spill_budget.json holds counts for this image's Clang.
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -50,17 +51,24 @@ jobs:
       - name: Run CTest
         run: ctest --test-dir build-rel --output-on-failure --verbose
 
+      - name: Test the audit script
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Audit AVX2 hot-loop assembly (Gate 4)
         run: |
           python3 scripts/audit_asm.py \
             --archive build-rel/libhwymypffft.a \
             --compile-commands build-rel/compile_commands.json \
             --namespace "hwymypffft::N_AVX2::" \
-            --arch x86_64
+            --arch x86_64 \
+            --budget scripts/spill_budget.json
 
   release-static:
     name: Release Static (HWY_COMPILE_ONLY_STATIC)
     runs-on: ubuntu-latest
+    env:
+      # Highway only selects a static AVX2 target when AES and PCLMUL are enabled too.
+      ARCH_FLAGS: -march=x86-64-v3 -maes -mpclmul
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -69,17 +77,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build clang
-
-      - name: Detect AVX2+FMA support
-        run: |
-          lscpu | grep -E "Model name|Flags" || true
-          if grep -qw avx2 /proc/cpuinfo && grep -qw fma /proc/cpuinfo; then
-            echo "ARCH_FLAGS=-march=x86-64-v3" >> "$GITHUB_ENV"
-            echo "Static target: x86-64-v3 (AVX2+FMA)"
-          else
-            echo "ARCH_FLAGS=" >> "$GITHUB_ENV"
-            echo "Static target: compiler baseline (runner lacks AVX2+FMA)"
-          fi
 
       - name: Configure (Release, Static Dispatch)
         run: |
@@ -94,6 +91,12 @@ jobs:
 
       - name: Run CTest
         run: ctest --test-dir build-static --output-on-failure --verbose
+
+      - name: Verify the static target is AVX2
+        run: |
+          out="$(./build-static/hwymypffft_contract_rt)"
+          echo "$out"
+          grep -q 'Dispatch target tested: AVX2 ' <<<"$out"
 
   asan-ubsan:
     name: ASan + UBSan (RelWithDebInfo)

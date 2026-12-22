@@ -1,0 +1,43 @@
+# Assembly audit (Gate 4)
+
+`scripts/audit_asm.py` disassembles `libhwymypffft.a`, builds a control-flow graph for each hot kernel of one Highway target and inspects only the instructions that lie on a cycle.
+
+| Check inside loops | Allowed |
+| :--- | :--- |
+| Vector-register stack traffic (spill, reload, folded stack operand) | Budget per kernel, default 0 |
+| `vzeroupper` | 0 |
+| Function calls | 0 |
+| Indirect branches (anywhere in the kernel) | 0: loop structure cannot be verified |
+
+It also fails on `-ffast-math`, `-Ofast` or `-funsafe-math-optimizations` in project sources, and fails closed if the compile database is missing or lists none of them.
+
+## Stack budget
+
+`scripts/spill_budget.json` maps `arch -> namespace -> kernel -> maximum instructions`. It is a ratchet:
+
+- A kernel that is not listed must have zero.
+- Exceeding an entry fails. Going below it prints `NOTE: lower budget`, so tighten the entry.
+- Counts depend on compiler version and flags. CI pins the runner image (`ubuntu-26.04`); other toolchains may report different numbers.
+- Raising an entry requires a reason and a measurement in the pull request.
+
+Current x86-64 AVX2 entries, taken from the CI toolchain (Clang 21.1.8). Clang 20 emits one instruction fewer in `RealFinalize` (69 instead of 70) and passes with a `NOTE`:
+
+| Kernels | Why |
+| :--- | :--- |
+| `Cplx/Real` `Finalize/Preprocess`, 8 lanes | 8 complex vectors are 16 live YMM registers before the twiddle multiply and DFT-8, which is the whole AVX2 register file |
+| `PassCplx8` | 16 live inputs plus temporaries; folding the second broadcast constant did not reduce the count |
+
+Moving this traffic from the stack to `tile_scratch` would hide it from the audit without removing it. Do not count that as a fix.
+
+## Blind spots
+
+- A stack address materialized into a general-purpose register and then dereferenced is not recognized.
+- Only the namespace given on the command line is audited. CI audits `N_AVX2`.
+- SSE2, SSE4 and AVX-512 builds have stack traffic in a few kernels (Clang 20: `PassCplx8` and `RadB5` on SSE; `RealPreprocess<float, 16>` on AVX-512). They are not gated.
+- AArch64 is audited by hand, not in CI.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s scripts -p 'test_*.py'
+```

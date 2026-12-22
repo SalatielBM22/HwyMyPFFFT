@@ -12,14 +12,88 @@ Direct **C++20** port of [`marton78/pffft`](https://github.com/marton78/pffft) (
 - **Real-Time Safe & Contract-Checked:** Zero heap allocations during execution (`alloc_count == 0`), `-fno-exceptions`-friendly `Status` enum, type-tagged `UnorderedSpectrumView<T>` preventing cross-plan/cross-ISA spectrum mismatch, no alignment assumptions beyond `alignof(T)` on caller buffers (`hn::LoadU`/`StoreU`), and `+256 B` internal scratch cache-line coloring to mitigate 4K-aliasing for arrays $\ge 4\text{ KiB}$. **Thread-safety:** a single `Plan<T>` owns mutable internal scratch (`scratch`/`tile_scratch`) and must not execute `transform_*` or in-place `reorder` concurrently across threads; instantiate one `Plan<T>` per worker thread (while `zconvolve_*` is stateless).
 - **Strict IEEE 754 Discipline:** Never enables `-ffast-math` globally (zero `crtfastmath.o` linkage); all twiddles (pass, finalize, real edge-block, and wide VLA tile tables) are pre-computed in `double` during `Plan<T>::try_create` using 64-bit integer quadrant+octant reduction with exact $0, \pm 1, \pm 1/\sqrt{2}$ anchors (Schatzman 1996) — zero runtime `cos`/`sin` calls in hot paths.
 
+## Quick Start
+
+**Requirements:** CMake >= 3.22, a C++20 compiler (CI uses Clang), and network access at configure time (`FetchContent` downloads Highway 1.4.0).
+
+As a subproject:
+
+```cmake
+set(HWYMYPFFFT_BUILD_TESTS OFF CACHE BOOL "")       # tests and benchmarks default to ON
+set(HWYMYPFFFT_BUILD_BENCHMARKS OFF CACHE BOOL "")  # and fetch upstream PFFFT
+include(FetchContent)
+FetchContent_Declare(hwymypffft
+  GIT_REPOSITORY https://github.com/SalatielBM22/HwyMyPFFFT.git
+  GIT_TAG main)  # pin a commit SHA for reproducible builds
+FetchContent_MakeAvailable(hwymypffft)
+target_link_libraries(app PRIVATE HwyMyPFFFT::hwymypffft)
+```
+
+C++:
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "hwymypffft/hwymypffft.hpp"
+
+int main() {
+  constexpr std::size_t kN = 1024;
+  hwymypffft::Plan<float> plan;  // allocates once; not for concurrent use
+  if (hwymypffft::Plan<float>::try_create(kN, hwymypffft::TransformKind::kReal, plan) !=
+      hwymypffft::Status::kOk) {
+    return 1;
+  }
+
+  std::vector<float> time(kN), freq(kN), back(kN);
+  for (std::size_t i = 0; i < kN; ++i) {
+    time[i] = std::cos(2.0f * 3.14159265f * 8.0f * static_cast<float>(i) / kN);
+  }
+
+  // Ordered real spectrum: [DC, Nyquist, re1, im1, re2, im2, ...].
+  if (plan.transform_ordered(time.data(), freq.data(), nullptr,
+                             hwymypffft::Direction::kForward) != hwymypffft::Status::kOk ||
+      plan.transform_ordered(freq.data(), back.data(), nullptr,
+                             hwymypffft::Direction::kBackward) != hwymypffft::Status::kOk) {
+    return 1;
+  }
+
+  // Transforms are unscaled: backward(forward(x)) == N * x.
+  std::printf("target=%s bin8=%.1f roundtrip[0]=%.1f\n", plan.active_target_name(), freq[16],
+              back[0] / kN);
+  return 0;
+}
+```
+
+C (see [`c_api.h`](include/hwymypffft/c_api.h); `reorder` and `zconvolve_no_accu` are not exposed yet):
+
+```c
+#include <stdio.h>
+
+#include "hwymypffft/c_api.h"
+
+int main(void) {
+  enum { N = 256 };
+  float x[N] = {1.0f}, X[N];
+  hwymypffft_plan_f32* plan = hwymypffft_new_plan_f32(N, HWYMYPFFFT_REAL);
+  if (!plan) return 1;
+  int status = hwymypffft_transform_ordered_f32(plan, x, X, NULL, HWYMYPFFFT_FORWARD);
+  printf("status=%d dc=%.1f\n", status, X[0]);
+  hwymypffft_destroy_plan_f32(plan);
+  return status;
+}
+```
+
 ## Supported ISA Matrix
 
 | ISA / Highway Target | `float` Lanes | `double` Lanes | Small-$N$ Fallback | Verification Status |
 | :--- | :---: | :---: | :---: | :--- |
 | **ARM NEON / NEON_WITHOUT_AES** | 4 | 2 | N/A (`W <= 4`) | `HOST_TESTED` (ARM64 Cortex-A78/A55, Clang 21.1.8, Dynamic + Static + ASan/UBSan + `DisableTargets`) |
 | **ARM NEON_BF16 / SVE2_128** | 4 | 2 | N/A (`W <= 4`) | `COMPILED_IN_DISPATCH` (compiled in multi-target binary on host) |
-| **x86-64 SSE4.2 / AVX2+FMA** | 4 / 8 | 2 / 4 | `CappedTag<T, 4>` for `W = 8` | `CROSS_ARCH_PORTABLE` (128-bit block-safe `Transpose4x4`/`8x8`; register-budgeted for 16 YMM) |
-| **x86-64 AVX-512** | 16 | 8 | `CappedTag<T, 4>` | `CROSS_ARCH_PORTABLE` (`DftWideInTile` L1 tile + 4-block `Transpose8x8`) |
+| **x86-64 AVX2+FMA** | 8 | 4 | `CappedTag<T, 4>` for `float` | `CI_TESTED` (dynamic and static dispatch; asm audit with a [stack budget](docs/AUDIT.md)) |
+| **x86-64 SSE2 / SSSE3 / SSE4** | 4 | 2 | N/A | `CI_PARTIAL` (target-switching test only, complex `N = 128`; not audited) |
+| **x86-64 AVX-512** | 16 | 8 | `CappedTag<T, 4>` | `MANUAL` (CTest 5/5 on an Intel Xeon, 2026-12-22; not in CI; audit not clean) |
 | **ARM SVE / SVE2 / RISC-V RVV** | VLA | VLA | `CappedTag<T, 4>` | `CROSS_ARCH_PORTABLE` (zero VLA stack arrays; pre-allocated `tile_scratch`) |
 | **WASM SIMD128 / EMU128 / SCALAR** | 4 / 1 | 2 / 1 | N/A | `MULTI_WIDTH_VERIFIED` (`W = 1, 2, 4` verified via `hwymypffft_widths`) |
 
@@ -27,15 +101,15 @@ Direct **C++20** port of [`marton78/pffft`](https://github.com/marton78/pffft) (
 
 | Upstream (`marton78/pffft`) | HwyMyPFFFT | LOC | Responsibility |
 | :--- | :--- | :---: | :--- |
-| `include/pffft/*.h`, `pffft.hpp` | `include/hwymypffft/{error,spectrum,plan,hwymypffft}.hpp`, `c_api.h` | 274 | Public C++20 contract, `UnorderedSpectrumView<T>`, thin C ABI |
-| `src/pffft_common.c` | `src/plan_setup.hpp` | 294 | $2^a 3^b 5^c$ factorization, Schatzman octant-reduced twiddles, pass geometry |
+| `include/pffft/*.h`, `pffft.hpp` | `include/hwymypffft/{error,spectrum,plan,hwymypffft}.hpp`, `c_api.h` | 303 | Public C++20 contract, `UnorderedSpectrumView<T>`, thin C ABI |
+| `src/pffft_common.c` | `src/plan_setup.hpp` | 310 | $2^a 3^b 5^c$ factorization, Schatzman octant-reduced twiddles, pass geometry |
 | `src/simd/*` | `src/kernels/simd_ops-inl.hpp` | 255 | Complex FMA (`MulAdd`/`NegMulAdd`), `VLoad`/`VStore`, 128-bit-safe `Transpose2x2/4x4/8x8` |
 | `src/pffft_priv_impl.h` (`passf*`/`passb*`) | `src/kernels/radices_cplx-inl.hpp` | 499 | Complex radix-2, 3, 4, 5, 6, 8 forward/backward passes |
 | `src/pffft_priv_impl.h` (`radf*`/`radb*`) | `src/kernels/radices_real_{fwd,bwd}-inl.hpp`, `radices_real-inl.hpp` | 391 / 439 / 133 | Native real forward & backward radix-2, 3, 4, 5, 6, 8 passes |
-| `src/pffft_priv_impl.h` (finalize/preprocess) | `src/kernels/finalize_{cplx,real}-inl.hpp`, `finalize-inl.hpp` | 370 / 383 / 16 | 2D Cooley-Tukey combine/split (`W = 1, 2, 4, 8` + VLA tile) |
+| `src/pffft_priv_impl.h` (finalize/preprocess) | `src/kernels/finalize_{cplx,real}-inl.hpp`, `finalize-inl.hpp` | 379 / 389 / 16 | 2D Cooley-Tukey combine/split (`W = 1, 2, 4, 8` + VLA tile) |
 | `src/pffft_priv_impl.h` (`pffft_zreorder`) | `src/kernels/reorder-inl.hpp` | 169 | Generalized `ordered` ↔ `unordered` permutation via `Load/StoreInterleaved2` + `Reverse` |
 | `src/pffft_priv_impl.h` (`zconvolve_*`) | `src/kernels/convolve-inl.hpp` | 140 | Shuffle-free AoSoA `zconvolve_accumulate` & `zconvolve_no_accu` with real DC/Nyquist fixup |
-| `src/pffft_dispatch.*`, `src/variants/*` | `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp` | 263 / 423 / 127 | `foreach_target.h`, `HWY_EXPORT_T`, `Plan<T>`, 4K-coloring, C ABI wrapper |
+| `src/pffft_dispatch.*`, `src/variants/*` | `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp` | 266 / 428 / 127 | `foreach_target.h`, `HWY_EXPORT_T`, `Plan<T>`, 4K-coloring, C ABI wrapper |
 
 ## Build & Verification
 
@@ -58,9 +132,13 @@ ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
 
 ### 3. Static Dispatch Build (`HWY_COMPILE_ONLY_STATIC`)
 ```bash
+# x86-64 AVX2: Highway needs AES and PCLMUL too, otherwise it silently selects SSSE3.
+# On AArch64 drop the two CMAKE_*_FLAGS lines.
 cmake -S . -B build-static -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DHWYMYPFFFT_STATIC_DISPATCH=ON
+  -DHWYMYPFFFT_STATIC_DISPATCH=ON \
+  -DCMAKE_C_FLAGS="-march=x86-64-v3 -maes -mpclmul" \
+  -DCMAKE_CXX_FLAGS="-march=x86-64-v3 -maes -mpclmul"
 cmake --build build-static -j
 ctest --test-dir build-static --output-on-failure
 ```
@@ -70,12 +148,13 @@ All 5 CTest executables pass across Release Dynamic, Release Static, and ASan+UB
 - `hwymypffft_smoke`: Public API smoke & basic contract checks.
 - `hwymypffft_parity`: Full upstream `marton78/pffft` parity (`N = 32..65536`, 24 complex + 23 real mixed-radix $2^a 3^b 5^c$ sizes, `float` & `double`, in-place & out-of-place, unaligned `+1` scalar offset buffers, Parseval identity, circular convolution via `zconvolve_accumulate` and `zconvolve_no_accu`).
 - `hwymypffft_ergun`: Ergün (1995) $O(N \log N)$ algebraic verification (impulse, linearity, circular time-shift), 5 BMOA numerical stress families (catastrophic cancellation, dynamic range $10^6$, mixed magnitudes, near-subnormal/zero, Nyquist alternating), and dyadic tone bit-exactness.
-- `hwymypffft_contract_rt`: Error contracts (`InvalidSize`, `NullPointer`, `IncompatibleSpectrum`, C API opaque handles), zero-heap-allocation proof (`alloc_count == 0` via custom `operator new`), and runtime `hwy::DisableTargets` target-switching verification.
+- `hwymypffft_contract_rt`: Error contracts (`InvalidSize`, `NullPointer`, `IncompatibleSpectrum`, C API opaque handles), zero-heap-allocation proof (`alloc_count == 0` via custom `operator new`), and runtime `hwy::DisableTargets` target-switching verification (complex `N = 128` only, so wide AVX-512 kernels are not exercised by it).
 - `hwymypffft_widths`: Multi-width kernel verification (`W = 1, 2, 4` for `float`; `W = 1, 2` for `double`; real & complex) against upstream `marton78/pffft`.
 
 #### 169-Bit Quantized-Input Oracle (`mpmath`, `dps=50`)
 Evaluated on exact quantized input bytes $x_q$ (never pre-quantized analytical spectra):
 ```bash
+pip install mpmath
 python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity
 ```
 Measured results (36/36 PASS across `N in {32, 64, 96, 128, 160, 256}`, `complex fwd/bwd` & `real fwd`):
@@ -83,14 +162,28 @@ Measured results (36/36 PASS across `N in {32, 64, 96, 128, 160, 256}`, `complex
 - **`double` (`f64`):** SNR `314.53 – 321.76 dB`, `max_eps = 0.32 – 1.14`
 
 #### Loop-Scoped Assembly Audit (`llvm-objdump`)
+
+Policy, budget and blind spots: [`docs/AUDIT.md`](docs/AUDIT.md).
+
 ```bash
+# x86-64 (as in CI)
 python3 scripts/audit_asm.py \
   --archive build-rel/libhwymypffft.a \
-  --namespace "hwymypffft::N_NEON::" \
   --compile-commands build-rel/compile_commands.json \
-  --arch aarch64
+  --namespace "hwymypffft::N_AVX2::" --arch x86_64 \
+  --budget scripts/spill_budget.json
+
+# AArch64 (run manually)
+python3 scripts/audit_asm.py \
+  --archive build-rel/libhwymypffft.a \
+  --compile-commands build-rel/compile_commands.json \
+  --namespace "hwymypffft::N_NEON::" --arch aarch64
+
+python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
-Measured result on ARM64 (`Clang 21.1.8`, `-O3 -DNDEBUG`): **66/66 hot kernels PASS** — **0** 128-bit vector register spills (`str/stp/ldr/ldp q*`), **0** calls inside hot loops, **0** `-ffast-math`/`crtfastmath.o` flags, max stack frame `160 B` (`RadB5`), native `fmla`/`fmls` emitted across all butterflies and `zconvolve_*` (16-instruction zero-spill inner loop).
+
+- **x86-64 AVX2:** 95 hot kernels. No `vzeroupper`, calls or indirect branches inside loops. 10 kernels have stack traffic, capped by `scripts/spill_budget.json`.
+- **AArch64 NEON:** 66 hot kernels with no vector stack traffic, calls or indirect branches in loops (Clang 21.1.8 on Android/Termux, 2026-12-22; not in CI).
 
 ## Benchmarks (Single-Process Fisher-Yates A/A Protocol)
 
@@ -102,6 +195,8 @@ python3 scripts/run_bench.py \
   --cpu 7 --rounds 31 --rt-samples 2500 --build-dir build-rel
 ```
 Raw CSV and hardware/SHA/compiler metadata are stored in [`bench/out/results.csv`](bench/out/results.csv) and [`bench/out/manifest.json`](bench/out/manifest.json).
+
+> **Provenance:** the published numbers were recorded from a pre-release working tree (manifest: commit `2518845` plus uncommitted changes) and have not been re-measured. No x86-64 benchmark is published.
 
 ### Measured Results on ARM64 Cortex-A78 (Core 7, `NEON`, 31 Fisher-Yates Rounds, 2500 RT Samples)
 Values rounded per ABNT NBR 5891:2014; `Ratio = median(PFFFT) / median(HwyMyPFFFT)` (`> 1.00x` favors HwyMyPFFFT); `A/A` is the independent-allocation noise floor between two identical `HwyMyPFFFT` instances.
@@ -135,7 +230,7 @@ Values rounded per ABNT NBR 5891:2014; `Ratio = median(PFFFT) / median(HwyMyPFFF
 | `real ordered_fwd` | 4096 | 12858.3 (87.1) | 10817.8 (54.7) | 0.84x | 0.16% | 13231 / 13769 / 28002 | 312.0 dB |
 
 **Microarchitectural notes:**
-- Across real-time audio buffer sizes ($N = 256 \dots 4096$, L1D/L2 resident), portable Highway `HwyMyPFFFT` reaches **0.95x–1.01x** of hand-written ARM NEON `marton78/pffft` with dynamic dispatch and zero raw intrinsics.
+- For `N = 256 … 4096` (L1D/L2 resident) the ratio to hand-written NEON `marton78/pffft` is **0.87x–1.01x** in `float` and **0.84x–0.98x** in `double`, with dynamic dispatch and no raw intrinsics.
 - Above L1D ($N = 16384, 65536$), upstream `marton78/pffft` (`4d219e1f`) activates `PF_ON` software prefetching and `PF_LINES` 64-byte cache-line store unrolling, accounting for the `0.71x–0.87x` gap at 64K — a clean target for future L2-blocked radix-4 passes.
 - For `double` on AArch64 NEON, upstream `pf_neon_double.h` packs 2× `float64x2_t` (`SIMD_SZ = 4`) while Highway's `ScalableTag<double>` uses native 128-bit (`lanes = 2`), adding one radix pass; on AVX2/AVX-512/SVE-256+, Highway scales natively to 4 and 8 `double` lanes automatically.
 
@@ -145,6 +240,13 @@ Values rounded per ABNT NBR 5891:2014; `Ratio = median(PFFFT) / median(HwyMyPFFF
 - [x] **Phase 2:** Direct modular port of `marton78/pffft` (`pffft_common.c` + `pffft_priv_impl.h`) with full `float` parity against upstream `PFFFT`, Ergün verification, ASan+UBSan, and `alloc_count == 0`.
 - [x] **Phase 3:** Scalable `hn::ScalableTag<T>` generalization (`float` & `double`, `W = 1, 2, 4, 8, >= 16`), 128-bit block-aware transposes, VLA safety, small-$N$ `CappedTag<T, 4>` fallback, dynamic (`DisableTargets`) & static (`HWY_COMPILE_ONLY_STATIC`) dispatch, and loop-scoped assembly audit.
 - [x] **Phase 4:** Mixed-radix ($2^a 3^b 5^c$, $N = 32 \dots 65536$) parity suite, 5-family BMOA stress tests, 169-bit `mpmath` quantized-input oracle (`f32` & `f64`), single-process Fisher-Yates A/A + RT latency benchmarks (`results.csv` + `manifest.json`), and documentation.
+
+## Open Items
+
+- CI covers x86-64 only, on a runner without AVX-512; NEON and AVX-512 are checked by hand.
+- The C ABI lacks `reorder` and `zconvolve_no_accu`.
+- No `install()` rules or CMake package config.
+- Benchmarks need to be re-measured on a clean tree, and on x86-64.
 
 ## License
 

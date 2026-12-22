@@ -7,6 +7,23 @@
 extern "C" {
 #endif
 
+/*
+ * Thin C ABI over hwymypffft::Plan<T>.
+ *
+ * Sizes: N >= 32, N <= 2^26, prime factors 2, 3 and 5 only; N must be a
+ * multiple of 32 for real transforms and of 16 for complex transforms.
+ *
+ * Buffers hold N scalars (real) or 2*N interleaved scalars (complex) and need
+ * only the natural alignment of the scalar type. `scratch` has the same length;
+ * pass NULL to use the plan's own buffer. Transforms are unscaled: backward
+ * after forward multiplies by N.
+ *
+ * Functions returning int give a hwymypffft::Status value: 0 ok, 1 invalid
+ * size, 2 null pointer, 5 incompatible spectrum, 6 allocation failed.
+ *
+ * A plan must not run transforms on two threads at once.
+ */
+
 typedef struct hwymypffft_plan_f32 hwymypffft_plan_f32;
 typedef struct hwymypffft_plan_f64 hwymypffft_plan_f64;
 
@@ -20,18 +37,22 @@ typedef enum hwymypffft_transform_kind {
   HWYMYPFFFT_COMPLEX = 1
 } hwymypffft_transform_kind;
 
+/* Returns NULL for an invalid size or on allocation failure. */
 hwymypffft_plan_f32* hwymypffft_new_plan_f32(size_t n, hwymypffft_transform_kind kind);
 void hwymypffft_destroy_plan_f32(hwymypffft_plan_f32* plan);
+/* Spectrum in the SIMD-width-dependent internal layout, for zconvolve only. */
 int hwymypffft_transform_unordered_f32(const hwymypffft_plan_f32* plan,
                                          const float* input,
                                          float* output,
                                          float* scratch,
                                          hwymypffft_direction dir);
+/* Real spectra are ordered as [DC, Nyquist, re1, im1, ...]. */
 int hwymypffft_transform_ordered_f32(const hwymypffft_plan_f32* plan,
                                        const float* input,
                                        float* output,
                                        float* scratch,
                                        hwymypffft_direction dir);
+/* out += scale * dft_a * dft_b, all three in the unordered layout. */
 int hwymypffft_zconvolve_accumulate_f32(const hwymypffft_plan_f32* plan,
                                           const float* dft_a,
                                           const float* dft_b,
