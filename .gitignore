@@ -28,3 +28,6 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local per-target benchmark runs
+/bench/out/isa/
