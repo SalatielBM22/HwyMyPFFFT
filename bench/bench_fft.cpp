@@ -10,6 +10,8 @@
 //     * marton78/pffft
 // - Per-call RT tail latencies (p50, p95, p99, p99.9, max in ns; >= 2000 samples).
 // - Emits CSV to --csv <path> for reproducible post-processing.
+// - --target <NAME> times one Highway target (--list-targets), against the
+//   upstream variant of the same width; --sizes <n,n,...> picks the sizes.
 
 #include <algorithm>
 #include <array>
@@ -30,6 +32,7 @@
 
 #include <hwy/aligned_allocator.h>
 
+#include "bench/bench_targets.hpp"
 #include "hwymypffft/hwymypffft.hpp"
 #include "pffft/pffft.h"
 #include "pffft/pffft_double.h"
@@ -126,10 +129,14 @@ struct UpstreamPffft<float> {
   float* work = nullptr;
   std::size_t count = 0;
 
-  void init(std::size_t n, hwymypffft::TransformKind kind) {
+  void init(std::size_t n, hwymypffft::TransformKind kind, int variant) {
     count = (kind == hwymypffft::TransformKind::kReal) ? n : (2u * n);
-    setup = pffft_new_setup(static_cast<int>(n),
-                            kind == hwymypffft::TransformKind::kReal ? PFFFT_REAL : PFFFT_COMPLEX);
+    pffft_tuning_t tuning{};
+    pffft_default_tuning(&tuning, sizeof(tuning));
+    tuning.variant = variant;
+    setup = pffft_new_setup_tuned(
+        static_cast<int>(n), kind == hwymypffft::TransformKind::kReal ? PFFFT_REAL : PFFFT_COMPLEX,
+        &tuning);
     in = static_cast<float*>(pffft_aligned_malloc(count * sizeof(float)));
     b = static_cast<float*>(pffft_aligned_malloc(count * sizeof(float)));
     out = static_cast<float*>(pffft_aligned_malloc(count * sizeof(float)));
@@ -145,6 +152,7 @@ struct UpstreamPffft<float> {
   void ordered_fwd() { pffft_transform_ordered(setup, in, out, work, PFFFT_FORWARD); }
   void unordered_fwd() { pffft_transform(setup, in, out, work, PFFFT_FORWARD); }
   void zconvolve_acc(float scale) { pffft_zconvolve_accumulate(setup, in, b, out, scale); }
+  const char* variant_name() const { return pffft_variant_in_use(setup); }
 };
 
 template <>
@@ -156,10 +164,14 @@ struct UpstreamPffft<double> {
   double* work = nullptr;
   std::size_t count = 0;
 
-  void init(std::size_t n, hwymypffft::TransformKind kind) {
+  void init(std::size_t n, hwymypffft::TransformKind kind, int variant) {
     count = (kind == hwymypffft::TransformKind::kReal) ? n : (2u * n);
-    setup = pffftd_new_setup(static_cast<int>(n),
-                             kind == hwymypffft::TransformKind::kReal ? PFFFT_REAL : PFFFT_COMPLEX);
+    pffft_tuning_t tuning{};
+    pffftd_default_tuning(&tuning, sizeof(tuning));
+    tuning.variant = variant;
+    setup = pffftd_new_setup_tuned(
+        static_cast<int>(n), kind == hwymypffft::TransformKind::kReal ? PFFFT_REAL : PFFFT_COMPLEX,
+        &tuning);
     in = static_cast<double*>(pffftd_aligned_malloc(count * sizeof(double)));
     b = static_cast<double*>(pffftd_aligned_malloc(count * sizeof(double)));
     out = static_cast<double*>(pffftd_aligned_malloc(count * sizeof(double)));
@@ -175,6 +187,7 @@ struct UpstreamPffft<double> {
   void ordered_fwd() { pffftd_transform_ordered(setup, in, out, work, PFFFT_FORWARD); }
   void unordered_fwd() { pffftd_transform(setup, in, out, work, PFFFT_FORWARD); }
   void zconvolve_acc(double scale) { pffftd_zconvolve_accumulate(setup, in, b, out, scale); }
+  const char* variant_name() const { return pffftd_variant_in_use(setup); }
 };
 
 struct BenchConfig {
@@ -182,6 +195,8 @@ struct BenchConfig {
   std::size_t rt_samples = 2500;
   std::uint64_t seed = 0x5EED1234ULL;
   FILE* csv = nullptr;
+  const char* target = nullptr;  // forced Highway target, if any
+  int ref_variant = 0;           // upstream pffft_tuning_t::variant
 };
 
 template <typename T>
@@ -202,6 +217,12 @@ bool run_cell(std::size_t n,
     return false;
   }
 
+  if (cfg.target != nullptr && std::strcmp(plan_a.active_target_name(), cfg.target) != 0) {
+    std::fprintf(stderr, "FAIL: asked for target %s, plan got %s\n", cfg.target,
+                 plan_a.active_target_name());
+    return false;
+  }
+
   // Independent allocations for HwyMyPFFFT (A), HwyMyPFFFT_AA (A'), and upstream PFFFT
   auto in_a = hwy::AllocateAligned<T>(count);
   auto b_a = hwy::AllocateAligned<T>(count);
@@ -217,12 +238,25 @@ bool run_cell(std::size_t n,
   (void)pad_aa;
 
   UpstreamPffft<T> pf;
-  pf.init(n, kind);
+  pf.init(n, kind, cfg.ref_variant);
+  if (pf.setup == nullptr) {
+    std::fprintf(stderr, "FAIL: upstream setup %s %s N=%zu variant=%d\n", dtype_str, kind_str, n,
+                 cfg.ref_variant);
+    return false;
+  }
 
+  // Convolution is gated on noise: two tonal signals convolve to a result whose
+  // float error is above the 120 dB limit at large N, upstream's own included.
+  std::mt19937 signal(0x5EEDu);
+  std::uniform_real_distribution<double> uniform(-1.0, 1.0);
   for (std::size_t i = 0; i < count; ++i) {
-    const T v1 = static_cast<T>(std::sin(0.11 * static_cast<double>(i) + 0.3) +
-                                0.4 * std::cos(0.37 * static_cast<double>(i)));
-    const T v2 = static_cast<T>(std::cos(0.19 * static_cast<double>(i) - 0.7));
+    T v1 = static_cast<T>(std::sin(0.11 * static_cast<double>(i) + 0.3) +
+                          0.4 * std::cos(0.37 * static_cast<double>(i)));
+    T v2 = static_cast<T>(std::cos(0.19 * static_cast<double>(i) - 0.7));
+    if (op == BenchOp::kZConvolveAcc) {
+      v1 = static_cast<T>(uniform(signal));
+      v2 = static_cast<T>(uniform(signal));
+    }
     in_a[i] = in_aa[i] = pf.in[i] = v1;
     b_a[i] = b_aa[i] = pf.b[i] = v2;
     out_a[i] = out_aa[i] = pf.out[i] = T(0);
@@ -405,14 +439,14 @@ bool run_cell(std::size_t n,
     std::fprintf(
         cfg.csv,
         "%s,%s,%s,%zu,%s,%zu,%zu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.3f,"
-        "%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n",
+        "%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%s\n",
         dtype_str, kind_str, op_name(op), n,
         plan_a.active_target_name(), plan_a.simd_lanes(), cfg.rounds,
         st_hwy.median, st_hwy.iqr, st_aa.median, st_aa.iqr, st_pf.median, st_pf.iqr,
         speedup, aa_drift_pct,
         p_hwy.p50, p_hwy.p95, p_hwy.p99, p_hwy.p999, p_hwy.max,
         p_pf.p50, p_pf.p95, p_pf.p99, p_pf.p999, p_pf.max,
-        gate_snr);
+        gate_snr, pf.variant_name());
     std::fflush(cfg.csv);
   }
   return true;
@@ -424,6 +458,7 @@ int main(int argc, char** argv) {
   BenchConfig cfg;
   int pin_cpu = -1;
   std::string csv_path;
+  std::vector<std::size_t> sizes;
 
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--rounds") == 0 && i + 1 < argc) {
@@ -434,7 +469,33 @@ int main(int argc, char** argv) {
       pin_cpu = std::atoi(argv[++i]);
     } else if (std::strcmp(argv[i], "--csv") == 0 && i + 1 < argc) {
       csv_path = argv[++i];
+    } else if (std::strcmp(argv[i], "--target") == 0 && i + 1 < argc) {
+      cfg.target = argv[++i];
+    } else if (std::strcmp(argv[i], "--sizes") == 0 && i + 1 < argc) {
+      for (const char* p = argv[++i]; *p != '\0';) {
+        char* end = nullptr;
+        sizes.push_back(static_cast<std::size_t>(std::strtoull(p, &end, 10)));
+        if (end == p || (*end != ',' && *end != '\0')) {
+          std::fprintf(stderr, "ERROR: --sizes wants n,n,...\n");
+          return 2;
+        }
+        p = (*end == ',') ? end + 1 : end;
+      }
+    } else if (std::strcmp(argv[i], "--list-targets") == 0) {
+      for (std::int64_t t = bench::runnable_targets(); t != 0; t &= (t - 1)) {
+        std::printf("%s\n", hwy::TargetName(t & -t));
+      }
+      return 0;
     }
+  }
+
+  if (cfg.target != nullptr) {
+    if (!bench::force_target(cfg.target)) {
+      std::fprintf(stderr, "ERROR: target %s is not available here (see --list-targets)\n",
+                   cfg.target);
+      return 2;
+    }
+    cfg.ref_variant = bench::upstream_variant_for(cfg.target);
   }
 
 #if defined(__linux__)
@@ -461,7 +522,8 @@ int main(int argc, char** argv) {
         "dtype,kind,op,n,target,lanes,rounds,hwy_med_ns,hwy_iqr_ns,aa_med_ns,aa_iqr_ns,"
         "pffft_med_ns,pffft_iqr_ns,speedup,aa_drift_pct,"
         "hwy_p50_ns,hwy_p95_ns,hwy_p99_ns,hwy_p999_ns,hwy_max_ns,"
-        "pffft_p50_ns,pffft_p95_ns,pffft_p99_ns,pffft_p999_ns,pffft_max_ns,gate_snr_db\n");
+        "pffft_p50_ns,pffft_p95_ns,pffft_p99_ns,pffft_p999_ns,pffft_max_ns,gate_snr_db,"
+        "ref_variant\n");
   }
 
   hwymypffft::Plan<float> probe;
@@ -473,7 +535,11 @@ int main(int argc, char** argv) {
               "Ratio", "A/A", "Hwy RT p50/p99/p99.9", "GateSNR");
 
   std::mt19937_64 rng(cfg.seed);
-  const std::size_t sizes[] = {64, 128, 256, 512, 1024, 2048, 4096, 16384, 65536};
+  std::vector<std::size_t> f64_sizes = sizes;
+  if (sizes.empty()) {
+    sizes = {64, 128, 256, 512, 1024, 2048, 4096, 16384, 65536};
+    f64_sizes = {64, 256, 1024, 4096, 16384};
+  }
 
   for (std::size_t n : sizes) {
     if (!run_cell<float>(n, hwymypffft::TransformKind::kReal, BenchOp::kOrderedFwd, cfg, rng) ||
@@ -485,7 +551,6 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
-  const std::size_t f64_sizes[] = {64, 256, 1024, 4096, 16384};
   for (std::size_t n : f64_sizes) {
     if (!run_cell<double>(n, hwymypffft::TransformKind::kReal, BenchOp::kOrderedFwd, cfg, rng) ||
         !run_cell<double>(n, hwymypffft::TransformKind::kComplex, BenchOp::kOrderedFwd, cfg, rng) ||
