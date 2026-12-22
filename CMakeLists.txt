@@ -170,5 +170,19 @@ if(HWYMYPFFFT_BUILD_BENCHMARKS)
       HwyMyPFFFT::hwymypffft
       PFFFT
   )
+  target_include_directories(hwymypffft_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   hwymypffft_apply_compile_options(hwymypffft_bench)
+
+  # The test starts the benchmark from Python, so it needs a native build.
+  if(HWYMYPFFFT_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+      # Every Highway target this CPU runs is timed briefly, past the SNR gate.
+      add_test(NAME hwymypffft_bench_isa
+        COMMAND ${Python3_EXECUTABLE} -m unittest -v test_bench_isa
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/scripts)
+      set_tests_properties(hwymypffft_bench_isa PROPERTIES
+        ENVIRONMENT "BENCH_BIN=$<TARGET_FILE:hwymypffft_bench>;PYTHONDONTWRITEBYTECODE=1")
+    endif()
+  endif()
 endif()

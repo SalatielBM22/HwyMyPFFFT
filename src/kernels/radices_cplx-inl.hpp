@@ -118,6 +118,50 @@ HWY_NOINLINE void PassCplx3(D d,
   }
 }
 
+// The radix-4 butterfly of the (re, im) vector pair i of a row. Outputs are
+// the twiddled (re, im) pairs of output blocks 0..3.
+template <int kFsign, class D, typename T = hn::TFromD<D>, class V = hn::VFromD<D>>
+HWY_INLINE void PassCplx4Butterfly(D d,
+                                   const T* HWY_RESTRICT cc,
+                                   std::size_t i,
+                                   std::size_t ido,
+                                   V wr1, V wi1, V wr2, V wi2, V wr3, V wi3,
+                                   V& o0r, V& o0i, V& o1r, V& o1i,
+                                   V& o2r, V& o2i, V& o3r, V& o3i) noexcept {
+  const auto c0r = VLoad(d, cc, i);
+  const auto c0i = VLoad(d, cc, i + 1);
+  const auto c1r = VLoad(d, cc, i + ido);
+  const auto c1i = VLoad(d, cc, i + ido + 1);
+  const auto c2r = VLoad(d, cc, i + 2u * ido);
+  const auto c2i = VLoad(d, cc, i + 2u * ido + 1);
+  const auto c3r = VLoad(d, cc, i + 3u * ido);
+  const auto c3i = VLoad(d, cc, i + 3u * ido + 1);
+
+  const auto tr1 = hn::Sub(c0r, c2r);
+  const auto tr2 = hn::Add(c0r, c2r);
+  const auto ti1 = hn::Sub(c0i, c2i);
+  const auto ti2 = hn::Add(c0i, c2i);
+  const auto tr4 = hn::Sub(c3i, c1i);
+  const auto ti4 = hn::Sub(c1r, c3r);
+  const auto tr3 = hn::Add(c1r, c3r);
+  const auto ti3 = hn::Add(c1i, c3i);
+
+  o0r = hn::Add(tr2, tr3);
+  o0i = hn::Add(ti2, ti3);
+
+  o1r = AddFsign<kFsign>(tr1, tr4);
+  o1i = AddFsign<kFsign>(ti1, ti4);
+  ComplexMulFsign<kFsign>(d, o1r, o1i, wr1, wi1);
+
+  o2r = hn::Sub(tr2, tr3);
+  o2i = hn::Sub(ti2, ti3);
+  ComplexMulFsign<kFsign>(d, o2r, o2i, wr2, wi2);
+
+  o3r = SubFsign<kFsign>(tr1, tr4);
+  o3i = SubFsign<kFsign>(ti1, ti4);
+  ComplexMulFsign<kFsign>(d, o3r, o3i, wr3, wi3);
+}
+
 template <int kFsign, class D, typename T = hn::TFromD<D>>
 HWY_NOINLINE void PassCplx4(D d,
                             std::size_t ido,
@@ -166,44 +210,76 @@ HWY_NOINLINE void PassCplx4(D d,
 
   for (std::size_t k = 0; k < l1ido; k += ido, ch += ido_s, cc += 4u * ido_s) {
     for (std::size_t i = 0; i + 1u < ido; i += 2u) {
-      const auto c0r = VLoad(d, cc, i);
-      const auto c0i = VLoad(d, cc, i + 1);
-      const auto c1r = VLoad(d, cc, i + ido);
-      const auto c1i = VLoad(d, cc, i + ido + 1);
-      const auto c2r = VLoad(d, cc, i + 2u * ido);
-      const auto c2i = VLoad(d, cc, i + 2u * ido + 1);
-      const auto c3r = VLoad(d, cc, i + 3u * ido);
-      const auto c3i = VLoad(d, cc, i + 3u * ido + 1);
+      hn::VFromD<D> o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i;
+      PassCplx4Butterfly<kFsign>(d, cc, i, ido,
+                                 hn::Set(d, wa1[i]), hn::Set(d, wa1[i + 1]),
+                                 hn::Set(d, wa2[i]), hn::Set(d, wa2[i + 1]),
+                                 hn::Set(d, wa3[i]), hn::Set(d, wa3[i + 1]),
+                                 o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i);
+      VStore(o0r, d, ch, i);
+      VStore(o0i, d, ch, i + 1);
+      VStore(o1r, d, ch + l1ido_s, i);
+      VStore(o1i, d, ch + l1ido_s, i + 1);
+      VStore(o2r, d, ch + 2u * l1ido_s, i);
+      VStore(o2i, d, ch + 2u * l1ido_s, i + 1);
+      VStore(o3r, d, ch + 3u * l1ido_s, i);
+      VStore(o3i, d, ch + 3u * l1ido_s, i + 1);
+    }
+  }
+}
 
-      const auto tr1 = hn::Sub(c0r, c2r);
-      const auto tr2 = hn::Add(c0r, c2r);
-      const auto ti1 = hn::Sub(c0i, c2i);
-      const auto ti2 = hn::Add(c0i, c2i);
-      const auto tr4 = hn::Sub(c3i, c1i);
-      const auto ti4 = hn::Sub(c1r, c3r);
-      const auto tr3 = hn::Add(c1r, c3r);
-      const auto ti3 = hn::Add(c1i, c3i);
+// PassCplx4 writing each output row in whole 64-byte lines (two butterflies per
+// step); bit-identical to it. Falls back to PassCplx4 unless vectors are 16
+// bytes and ido is a multiple of the 4 vectors of a line.
+template <int kFsign, class D, typename T = hn::TFromD<D>>
+HWY_NOINLINE void PassCplx4Lines(D d,
+                                 std::size_t ido,
+                                 std::size_t l1,
+                                 const T* HWY_RESTRICT cc,
+                                 T* HWY_RESTRICT ch,
+                                 const T* HWY_RESTRICT wa1,
+                                 const T* HWY_RESTRICT wa2,
+                                 const T* HWY_RESTRICT wa3) noexcept {
+  const std::size_t lanes = hn::Lanes(d);
+  if ((ido % 4u) != 0u || lanes * sizeof(T) != 16u) {
+    PassCplx4<kFsign>(d, ido, l1, cc, ch, wa1, wa2, wa3);
+    return;
+  }
+  const std::size_t l1ido = l1 * ido;
+  const std::size_t ido_s = ido * lanes;
+  const std::size_t l1ido_s = l1ido * lanes;
 
-      VStore(hn::Add(tr2, tr3), d, ch, i);
-      VStore(hn::Add(ti2, ti3), d, ch, i + 1);
-
-      auto cr2 = AddFsign<kFsign>(tr1, tr4);
-      auto ci2 = AddFsign<kFsign>(ti1, ti4);
-      ComplexMulFsign<kFsign>(d, cr2, ci2, hn::Set(d, wa1[i]), hn::Set(d, wa1[i + 1]));
-      VStore(cr2, d, ch + l1ido_s, i);
-      VStore(ci2, d, ch + l1ido_s, i + 1);
-
-      auto cr3 = hn::Sub(tr2, tr3);
-      auto ci3 = hn::Sub(ti2, ti3);
-      ComplexMulFsign<kFsign>(d, cr3, ci3, hn::Set(d, wa2[i]), hn::Set(d, wa2[i + 1]));
-      VStore(cr3, d, ch + 2u * l1ido_s, i);
-      VStore(ci3, d, ch + 2u * l1ido_s, i + 1);
-
-      auto cr4 = SubFsign<kFsign>(tr1, tr4);
-      auto ci4 = SubFsign<kFsign>(ti1, ti4);
-      ComplexMulFsign<kFsign>(d, cr4, ci4, hn::Set(d, wa3[i]), hn::Set(d, wa3[i + 1]));
-      VStore(cr4, d, ch + 3u * l1ido_s, i);
-      VStore(ci4, d, ch + 3u * l1ido_s, i + 1);
+  for (std::size_t k = 0; k < l1ido; k += ido, ch += ido_s, cc += 4u * ido_s) {
+    for (std::size_t i = 0; i < ido; i += 4u) {
+      hn::VFromD<D> p0r, p0i, p1r, p1i, p2r, p2i, p3r, p3i;
+      hn::VFromD<D> q0r, q0i, q1r, q1i, q2r, q2i, q3r, q3i;
+      hn::VFromD<D> wr1, wi1, wr2, wi2, wr3, wi3;
+      StepTwiddle<0>(d, wa1 + i, wr1, wi1);
+      StepTwiddle<0>(d, wa2 + i, wr2, wi2);
+      StepTwiddle<0>(d, wa3 + i, wr3, wi3);
+      PassCplx4Butterfly<kFsign>(d, cc, i, ido, wr1, wi1, wr2, wi2, wr3, wi3,
+                                 p0r, p0i, p1r, p1i, p2r, p2i, p3r, p3i);
+      StepTwiddle<1>(d, wa1 + i, wr1, wi1);
+      StepTwiddle<1>(d, wa2 + i, wr2, wi2);
+      StepTwiddle<1>(d, wa3 + i, wr3, wi3);
+      PassCplx4Butterfly<kFsign>(d, cc, i + 2u, ido, wr1, wi1, wr2, wi2, wr3, wi3,
+                                 q0r, q0i, q1r, q1i, q2r, q2i, q3r, q3i);
+      VStore(p0r, d, ch, i);
+      VStore(p0i, d, ch, i + 1);
+      VStore(q0r, d, ch, i + 2);
+      VStore(q0i, d, ch, i + 3);
+      VStore(p1r, d, ch + l1ido_s, i);
+      VStore(p1i, d, ch + l1ido_s, i + 1);
+      VStore(q1r, d, ch + l1ido_s, i + 2);
+      VStore(q1i, d, ch + l1ido_s, i + 3);
+      VStore(p2r, d, ch + 2u * l1ido_s, i);
+      VStore(p2i, d, ch + 2u * l1ido_s, i + 1);
+      VStore(q2r, d, ch + 2u * l1ido_s, i + 2);
+      VStore(q2i, d, ch + 2u * l1ido_s, i + 3);
+      VStore(p3r, d, ch + 3u * l1ido_s, i);
+      VStore(p3i, d, ch + 3u * l1ido_s, i + 1);
+      VStore(q3r, d, ch + 3u * l1ido_s, i + 2);
+      VStore(q3i, d, ch + 3u * l1ido_s, i + 3);
     }
   }
 }
@@ -469,6 +545,12 @@ HWY_INLINE T* RunComplexPasses(D d,
         PassCplx5<kFsign>(d, idot, l1, in, out, wa, wa + idot, wa + 2u * idot, wa + 3u * idot);
         break;
       case 4:
+        if constexpr (HWY_ARCH_ARM_A64) {
+          if (4u * l1 * idot * hn::Lanes(d) * sizeof(T) >= kWholeLineMinBytes) {
+            PassCplx4Lines<kFsign>(d, idot, l1, in, out, wa, wa + idot, wa + 2u * idot);
+            break;
+          }
+        }
         PassCplx4<kFsign>(d, idot, l1, in, out, wa, wa + idot, wa + 2u * idot);
         break;
       case 3:

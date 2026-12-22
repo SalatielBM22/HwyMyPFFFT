@@ -52,6 +52,12 @@ HWY_INLINE T* RunRealForwardPasses(D d,
         RadF5(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido, wa + 3u * ido);
         break;
       case 4:
+        if constexpr (HWY_ARCH_ARM_A64) {
+          if (4u * l1 * ido * hn::Lanes(d) * sizeof(T) >= kWholeLineMinBytes) {
+            RadF4Lines(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
+            break;
+          }
+        }
         RadF4(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
         break;
       case 3:
@@ -103,6 +109,12 @@ HWY_INLINE T* RunRealBackwardPasses(D d,
         RadB5(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido, wa + 3u * ido);
         break;
       case 4:
+        if constexpr (HWY_ARCH_ARM_A64) {
+          if (4u * l1 * ido * hn::Lanes(d) * sizeof(T) >= kWholeLineMinBytes) {
+            RadB4Lines(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
+            break;
+          }
+        }
         RadB4(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
         break;
       case 3:

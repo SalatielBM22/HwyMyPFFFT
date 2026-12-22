@@ -1,0 +1,81 @@
+---
+name: Benchmarks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CC: clang
+  CXX: clang++
+
+jobs:
+  multi-isa:
+    # Times every Highway target the runner's CPU offers against upstream PFFFT.
+    # Fails on a wrong result or a wrong target, never on speed: hosted runners
+    # are too noisy to gate on timings. See docs/BENCHMARKS.md.
+    name: Multi-ISA (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build clang
+
+      - name: Log host CPU and toolchain
+        run: |
+          lscpu
+          clang++ --version
+
+      - name: Configure (Release, Dynamic Dispatch)
+        run: cmake -S . -B build-bench -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build-bench -j
+
+      - name: Run CTest
+        run: ctest --test-dir build-bench --output-on-failure
+
+      - name: Benchmark every runnable target
+        run: |
+          python3 scripts/bench_isa.py \
+            --bench-bin build-bench/hwymypffft_bench \
+            --out-dir bench-results \
+            --cpu 1
+
+      - name: Publish the report
+        if: always()
+        run: |
+          if [ -f bench-results/summary.md ]; then
+            cat bench-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the raw results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.arch }}
+          path: bench-results/
+          if-no-files-found: ignore

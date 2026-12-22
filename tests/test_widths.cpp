@@ -124,9 +124,75 @@ bool test_width_transform(D d, std::size_t n, hwymypffft::TransformKind kind) {
   return true;
 }
 
+// Whole-cache-line stores only change the order in which a radix-4 pass writes
+// its output, so each variant must be bit-identical to the plain pass, both for
+// row lengths that fill lines (multiples of 4 vectors) and for those that fall
+// back to the plain loop.
+template <class D, class Plain, class Lines, typename T = hn::TFromD<D>>
+bool test_whole_lines(D d, const char* name, std::size_t ido, std::size_t l1, Plain plain_pass,
+                      Lines lines_pass) {
+  const std::size_t w = hn::Lanes(d);
+  const std::size_t count = 4u * l1 * ido * w;
+  auto cc = hwy::AllocateAligned<T>(count);
+  auto plain = hwy::AllocateAligned<T>(count);
+  auto lines = hwy::AllocateAligned<T>(count);
+  auto wa = hwy::AllocateAligned<T>(3u * ido);
+  for (std::size_t i = 0; i < count; ++i) {
+    cc[i] = static_cast<T>(std::sin(0.17 * static_cast<double>(i) + 0.3));
+    plain[i] = T{0};
+    lines[i] = T{0};
+  }
+  for (std::size_t i = 0; i < 3u * ido; ++i) {
+    wa[i] = static_cast<T>(std::cos(0.11 * static_cast<double>(i) + 0.7));
+  }
+  plain_pass(cc.get(), plain.get(), wa.get(), wa.get() + ido, wa.get() + 2u * ido);
+  lines_pass(cc.get(), lines.get(), wa.get(), wa.get() + ido, wa.get() + 2u * ido);
+  if (std::memcmp(plain.get(), lines.get(), count * sizeof(T)) != 0) {
+    std::fprintf(stderr, "FAIL: %s whole-line output differs, width=%zu f%zu ido=%zu l1=%zu\n",
+                 name, w, sizeof(T) * 8u, ido, l1);
+    return false;
+  }
+  return true;
+}
+
+template <class D, typename T = hn::TFromD<D>>
+bool test_radix4_whole_lines(D d) {
+  namespace k = hwymypffft::HWY_NAMESPACE;
+  for (const std::size_t ido : {1u, 2u, 4u, 6u, 8u, 12u, 16u, 64u}) {
+    for (const std::size_t l1 : {1u, 2u, 5u}) {
+      const auto f = [&](auto pass) {
+        return [=](const T* cc, T* ch, const T* w1, const T* w2, const T* w3) {
+          pass(d, ido, l1, cc, ch, w1, w2, w3);
+        };
+      };
+      bool ok = test_whole_lines(d, "RadF4", ido, l1, f([](auto... a) { k::RadF4(a...); }),
+                                 f([](auto... a) { k::RadF4Lines(a...); })) &&
+                test_whole_lines(d, "RadB4", ido, l1, f([](auto... a) { k::RadB4(a...); }),
+                                 f([](auto... a) { k::RadB4Lines(a...); }));
+      // complex passes take the row length in vectors (re, im), always even
+      if (ido % 2u == 0u) {
+        ok = ok &&
+             test_whole_lines(d, "PassCplx4 forward", ido, l1,
+                              f([](auto... a) { k::PassCplx4<-1>(a...); }),
+                              f([](auto... a) { k::PassCplx4Lines<-1>(a...); })) &&
+             test_whole_lines(d, "PassCplx4 backward", ido, l1,
+                              f([](auto... a) { k::PassCplx4<+1>(a...); }),
+                              f([](auto... a) { k::PassCplx4Lines<+1>(a...); }));
+      }
+      if (!ok) return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 int main() {
+  if (!test_radix4_whole_lines(hn::CappedTag<float, 4>{}) ||
+      !test_radix4_whole_lines(hn::CappedTag<double, 2>{}) ||
+      !test_radix4_whole_lines(hn::ScalableTag<float>{})) {
+    return 1;
+  }
   const std::size_t sizes[] = {32, 64, 96, 128, 160, 192, 256, 384, 512, 1024};
   for (std::size_t n : sizes) {
     for (auto kind : {hwymypffft::TransformKind::kComplex, hwymypffft::TransformKind::kReal}) {
