@@ -13,6 +13,7 @@
 #define HWYMYPFFFT_KERNELS_RADICES_REAL_BWD_INL_HPP_
 #endif
 
+#include <atomic>
 #include <cstddef>
 
 #include "src/kernels/simd_ops-inl.hpp"
@@ -137,6 +138,50 @@ HWY_NOINLINE void RadB3(D d,
   }
 }
 
+// The twiddled radix-4 butterfly of element i (even) of the row at
+// cc + base. Outputs are the (re, im) pairs of output blocks 0..3.
+template <class D, typename T = hn::TFromD<D>, class V = hn::VFromD<D>>
+HWY_INLINE void RadB4Butterfly(D d,
+                               const T* HWY_RESTRICT cc,
+                               std::size_t base,
+                               std::size_t ido,
+                               std::size_t i,
+                               V wr1, V wi1, V wr2, V wi2, V wr3, V wi3,
+                               V& o0r, V& o0i, V& o1r, V& o1i,
+                               V& o2r, V& o2i, V& o3r, V& o3i) noexcept {
+  const auto p_i0 = VLoad(d, cc, base + i - 1u);
+  const auto p_i1 = VLoad(d, cc, base + i);
+  const auto p_4i0 = VLoad(d, cc, base + 4u * ido - i - 1u);
+  const auto p_4i1 = VLoad(d, cc, base + 4u * ido - i);
+  const auto p_2pi0 = VLoad(d, cc, base + 2u * ido + i - 1u);
+  const auto p_2pi1 = VLoad(d, cc, base + 2u * ido + i);
+  const auto p_2mi0 = VLoad(d, cc, base + 2u * ido - i - 1u);
+  const auto p_2mi1 = VLoad(d, cc, base + 2u * ido - i);
+
+  const auto tr1 = hn::Sub(p_i0, p_4i0);
+  const auto tr2 = hn::Add(p_i0, p_4i0);
+  const auto ti4 = hn::Sub(p_2pi0, p_2mi0);
+  const auto tr3 = hn::Add(p_2pi0, p_2mi0);
+  o0r = hn::Add(tr2, tr3);
+  auto cr3 = hn::Sub(tr2, tr3);
+
+  const auto ti3 = hn::Sub(p_2pi1, p_2mi1);
+  const auto tr4 = hn::Add(p_2pi1, p_2mi1);
+  auto cr2 = hn::Sub(tr1, tr4);
+  auto cr4 = hn::Add(tr1, tr4);
+
+  const auto ti1 = hn::Add(p_i1, p_4i1);
+  const auto ti2 = hn::Sub(p_i1, p_4i1);
+  o0i = hn::Add(ti2, ti3);
+  auto ci3 = hn::Sub(ti2, ti3);
+  auto ci2 = hn::Add(ti1, ti4);
+  auto ci4 = hn::Sub(ti1, ti4);
+
+  ComplexMul(d, cr2, ci2, wr1, wi1, o1r, o1i);
+  ComplexMul(d, cr3, ci3, wr2, wi2, o2r, o2i);
+  ComplexMul(d, cr4, ci4, wr3, wi3, o3r, o3i);
+}
+
 template <class D, typename T = hn::TFromD<D>>
 HWY_NOINLINE void RadB4(D d,
                         std::size_t ido,
@@ -170,45 +215,20 @@ HWY_NOINLINE void RadB4(D d,
     for (std::size_t k = 0; k < l1ido; k += ido) {
       const std::size_t base = 4u * k;
       for (std::size_t i = 2u; i < ido; i += 2u) {
-        const auto p_i0 = VLoad(d, cc, base + i - 1u);
-        const auto p_i1 = VLoad(d, cc, base + i);
-        const auto p_4i0 = VLoad(d, cc, base + 4u * ido - i - 1u);
-        const auto p_4i1 = VLoad(d, cc, base + 4u * ido - i);
-        const auto p_2pi0 = VLoad(d, cc, base + 2u * ido + i - 1u);
-        const auto p_2pi1 = VLoad(d, cc, base + 2u * ido + i);
-        const auto p_2mi0 = VLoad(d, cc, base + 2u * ido - i - 1u);
-        const auto p_2mi1 = VLoad(d, cc, base + 2u * ido - i);
-
-        const auto tr1 = hn::Sub(p_i0, p_4i0);
-        const auto tr2 = hn::Add(p_i0, p_4i0);
-        const auto ti4 = hn::Sub(p_2pi0, p_2mi0);
-        const auto tr3 = hn::Add(p_2pi0, p_2mi0);
-        VStore(hn::Add(tr2, tr3), d, ch, k + i - 1u);
-        auto cr3 = hn::Sub(tr2, tr3);
-
-        const auto ti3 = hn::Sub(p_2pi1, p_2mi1);
-        const auto tr4 = hn::Add(p_2pi1, p_2mi1);
-        auto cr2 = hn::Sub(tr1, tr4);
-        auto cr4 = hn::Add(tr1, tr4);
-
-        const auto ti1 = hn::Add(p_i1, p_4i1);
-        const auto ti2 = hn::Sub(p_i1, p_4i1);
-        VStore(hn::Add(ti2, ti3), d, ch, k + i);
-        auto ci3 = hn::Sub(ti2, ti3);
-        auto ci2 = hn::Add(ti1, ti4);
-        auto ci4 = hn::Sub(ti1, ti4);
-
-        ComplexMul(d, cr2, ci2, hn::Set(d, wa1[i - 2u]), hn::Set(d, wa1[i - 1u]), cr2, ci2);
-        VStore(cr2, d, ch, k + i - 1u + l1ido);
-        VStore(ci2, d, ch, k + i + l1ido);
-
-        ComplexMul(d, cr3, ci3, hn::Set(d, wa2[i - 2u]), hn::Set(d, wa2[i - 1u]), cr3, ci3);
-        VStore(cr3, d, ch, k + i - 1u + 2u * l1ido);
-        VStore(ci3, d, ch, k + i + 2u * l1ido);
-
-        ComplexMul(d, cr4, ci4, hn::Set(d, wa3[i - 2u]), hn::Set(d, wa3[i - 1u]), cr4, ci4);
-        VStore(cr4, d, ch, k + i - 1u + 3u * l1ido);
-        VStore(ci4, d, ch, k + i + 3u * l1ido);
+        hn::VFromD<D> o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i;
+        RadB4Butterfly(d, cc, base, ido, i,
+                       hn::Set(d, wa1[i - 2u]), hn::Set(d, wa1[i - 1u]),
+                       hn::Set(d, wa2[i - 2u]), hn::Set(d, wa2[i - 1u]),
+                       hn::Set(d, wa3[i - 2u]), hn::Set(d, wa3[i - 1u]),
+                       o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i);
+        VStore(o0r, d, ch, k + i - 1u);
+        VStore(o0i, d, ch, k + i);
+        VStore(o1r, d, ch, k + i - 1u + l1ido);
+        VStore(o1i, d, ch, k + i + l1ido);
+        VStore(o2r, d, ch, k + i - 1u + 2u * l1ido);
+        VStore(o2i, d, ch, k + i + 2u * l1ido);
+        VStore(o3r, d, ch, k + i - 1u + 3u * l1ido);
+        VStore(o3i, d, ch, k + i + 3u * l1ido);
       }
     }
     if ((ido & 1u) == 1u) return;
@@ -228,6 +248,125 @@ HWY_NOINLINE void RadB4(D d,
     VStore(hn::Mul(vminus_sqrt2, hn::Sub(ti1, tr1)), d, ch, ido - 1u + k + l1ido);
     VStore(hn::Add(ti2, ti2), d, ch, ido - 1u + k + 2u * l1ido);
     VStore(hn::Mul(vminus_sqrt2, hn::Add(ti1, tr1)), d, ch, ido - 1u + k + 3u * l1ido);
+  }
+}
+
+// RadB4 writing each output row in whole 64-byte lines; bit-identical to it.
+// Each step runs two butterflies and carries one vector per block into the next
+// line. Falls back to RadB4 unless vectors are 16 bytes and ido is a multiple
+// of the 4 vectors of a line. After radb4_rows_ps of marton78/pffft.
+template <class D, typename T = hn::TFromD<D>>
+HWY_NOINLINE void RadB4Lines(D d,
+                             std::size_t ido,
+                             std::size_t l1,
+                             const T* HWY_RESTRICT cc,
+                             T* HWY_RESTRICT ch,
+                             const T* HWY_RESTRICT wa1,
+                             const T* HWY_RESTRICT wa2,
+                             const T* HWY_RESTRICT wa3) noexcept {
+  if ((ido % 4u) != 0u || hn::Lanes(d) * sizeof(T) != 16u) {
+    RadB4(d, ido, l1, cc, ch, wa1, wa2, wa3);
+    return;
+  }
+  const auto vminus_sqrt2 = hn::Set(d, static_cast<T>(-detail::kSqrt2));
+  const auto vtwo = hn::Set(d, static_cast<T>(2.0));
+  const std::size_t l1ido = l1 * ido;
+
+  for (std::size_t k = 0; k < l1ido; k += ido) {
+    const std::size_t base = 4u * k;
+    // the rows this butterfly row writes, one per output block
+    const std::size_t o0 = k;
+    const std::size_t o1 = k + l1ido;
+    const std::size_t o2 = k + 2u * l1ido;
+    const std::size_t o3 = k + 3u * l1ido;
+
+    // element 0 of each row
+    const auto a = VLoad(d, cc, base);
+    const auto b = VLoad(d, cc, base + 4u * ido - 1u);
+    const auto c = VLoad(d, cc, base + 2u * ido);
+    const auto dv = VLoad(d, cc, base + 2u * ido - 1u);
+    const auto t3 = hn::Mul(vtwo, dv);
+    const auto t2 = hn::Add(a, b);
+    const auto t1 = hn::Sub(a, b);
+    const auto t4 = hn::Mul(vtwo, c);
+    auto x0 = hn::Add(t2, t3);
+    auto x1 = hn::Sub(t1, t4);
+    auto x2 = hn::Sub(t2, t3);
+    auto x3 = hn::Add(t1, t4);
+
+    hn::VFromD<D> p0r, p0i, p1r, p1i, p2r, p2i, p3r, p3i;
+    for (std::size_t i = 2u; i < ido - 2u; i += 4u) {
+      hn::VFromD<D> q0r, q0i, q1r, q1i, q2r, q2i, q3r, q3i;
+      hn::VFromD<D> wr1, wi1, wr2, wi2, wr3, wi3;
+      StepTwiddle<0>(d, wa1 + i - 2u, wr1, wi1);
+      StepTwiddle<0>(d, wa2 + i - 2u, wr2, wi2);
+      StepTwiddle<0>(d, wa3 + i - 2u, wr3, wi3);
+      RadB4Butterfly(d, cc, base, ido, i, wr1, wi1, wr2, wi2, wr3, wi3,
+                     p0r, p0i, p1r, p1i, p2r, p2i, p3r, p3i);
+      StepTwiddle<1>(d, wa1 + i - 2u, wr1, wi1);
+      StepTwiddle<1>(d, wa2 + i - 2u, wr2, wi2);
+      StepTwiddle<1>(d, wa3 + i - 2u, wr3, wi3);
+      RadB4Butterfly(d, cc, base, ido, i + 2u, wr1, wi1, wr2, wi2, wr3, wi3,
+                     q0r, q0i, q1r, q1i, q2r, q2i, q3r, q3i);
+      // four whole lines, each written in one go
+      VStore(x0, d, ch, o0 + i - 2u);
+      VStore(p0r, d, ch, o0 + i - 1u);
+      VStore(p0i, d, ch, o0 + i);
+      VStore(q0r, d, ch, o0 + i + 1u);
+      VStore(x1, d, ch, o1 + i - 2u);
+      VStore(p1r, d, ch, o1 + i - 1u);
+      VStore(p1i, d, ch, o1 + i);
+      VStore(q1r, d, ch, o1 + i + 1u);
+      VStore(x2, d, ch, o2 + i - 2u);
+      VStore(p2r, d, ch, o2 + i - 1u);
+      VStore(p2i, d, ch, o2 + i);
+      VStore(q2r, d, ch, o2 + i + 1u);
+      VStore(x3, d, ch, o3 + i - 2u);
+      VStore(p3r, d, ch, o3 + i - 1u);
+      VStore(p3i, d, ch, o3 + i);
+      VStore(q3r, d, ch, o3 + i + 1u);
+      x0 = q0i;
+      x1 = q1i;
+      x2 = q2i;
+      x3 = q3i;
+    }
+
+    // The last pair, i = ido-2, and the element ido-1 close every line.
+    hn::VFromD<D> wr1, wi1, wr2, wi2, wr3, wi3;
+    // Compiler-only fence: without it the tail twiddle loads are hoisted out of
+    // the row loop and one of them ends up spilled (f64x2, checked by the audit).
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    StepTwiddle<0>(d, wa1 + ido - 4u, wr1, wi1);
+    StepTwiddle<0>(d, wa2 + ido - 4u, wr2, wi2);
+    StepTwiddle<0>(d, wa3 + ido - 4u, wr3, wi3);
+    RadB4Butterfly(d, cc, base, ido, ido - 2u, wr1, wi1, wr2, wi2, wr3, wi3,
+                   p0r, p0i, p1r, p1i, p2r, p2i, p3r, p3i);
+    const std::size_t i0 = base + ido;
+    const auto lc = VLoad(d, cc, i0 - 1u);
+    const auto ld = VLoad(d, cc, i0 + 2u * ido - 1u);
+    const auto la = VLoad(d, cc, i0);
+    const auto lb = VLoad(d, cc, i0 + 2u * ido);
+    const auto tr1 = hn::Sub(lc, ld);
+    const auto tr2 = hn::Add(lc, ld);
+    const auto ti1 = hn::Add(lb, la);
+    const auto ti2 = hn::Sub(lb, la);
+
+    VStore(x0, d, ch, o0 + ido - 4u);
+    VStore(p0r, d, ch, o0 + ido - 3u);
+    VStore(p0i, d, ch, o0 + ido - 2u);
+    VStore(hn::Add(tr2, tr2), d, ch, o0 + ido - 1u);
+    VStore(x1, d, ch, o1 + ido - 4u);
+    VStore(p1r, d, ch, o1 + ido - 3u);
+    VStore(p1i, d, ch, o1 + ido - 2u);
+    VStore(hn::Mul(vminus_sqrt2, hn::Sub(ti1, tr1)), d, ch, o1 + ido - 1u);
+    VStore(x2, d, ch, o2 + ido - 4u);
+    VStore(p2r, d, ch, o2 + ido - 3u);
+    VStore(p2i, d, ch, o2 + ido - 2u);
+    VStore(hn::Add(ti2, ti2), d, ch, o2 + ido - 1u);
+    VStore(x3, d, ch, o3 + ido - 4u);
+    VStore(p3r, d, ch, o3 + ido - 3u);
+    VStore(p3i, d, ch, o3 + ido - 2u);
+    VStore(hn::Mul(vminus_sqrt2, hn::Add(ti1, tr1)), d, ch, o3 + ido - 1u);
   }
 }
 

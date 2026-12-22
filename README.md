@@ -231,7 +231,8 @@ Values rounded per ABNT NBR 5891:2014; `Ratio = median(PFFFT) / median(HwyMyPFFF
 
 **Microarchitectural notes:**
 - For `N = 256 … 4096` (L1D/L2 resident) the ratio to hand-written NEON `marton78/pffft` is **0.87x–1.01x** in `float` and **0.84x–0.98x** in `double`, with dynamic dispatch and no raw intrinsics.
-- Above L1D ($N = 16384, 65536$), upstream `marton78/pffft` (`4d219e1f`) activates `PF_ON` software prefetching and `PF_LINES` 64-byte cache-line store unrolling, accounting for the `0.71x–0.87x` gap at 64K — a clean target for future L2-blocked radix-4 passes.
+- From 32 KiB of data on, the radix-4 passes on AArch64 store whole 64-byte lines (upstream's `PF_LINES` idea). On a Cortex-A78 core (Motorola Edge 40 Neo, MT6879), min of 5 runs of unordered `float` transforms (real and complex, both directions), the ratio went from 0.69x–0.88x to 0.94x–1.01x at `N = 65536` and from 0.58x–0.71x to 0.85x–1.07x at `N = 262144`.
+- What remains at large `N` comes from upstream splitting arrays above 256 KiB (its default on that device) into cache-sized blocks, which the port does not do yet. With the split turned off through `pffft_new_setup_tuned`, upstream is at most 4% faster than the port at `N = 262144 … 1048576`.
 - For `double` on AArch64 NEON, upstream `pf_neon_double.h` packs 2× `float64x2_t` (`SIMD_SZ = 4`) while Highway's `ScalableTag<double>` uses native 128-bit (`lanes = 2`), adding one radix pass; on AVX2/AVX-512/SVE-256+, Highway scales natively to 4 and 8 `double` lanes automatically.
 
 ## Roadmap

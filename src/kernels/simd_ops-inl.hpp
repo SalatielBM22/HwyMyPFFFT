@@ -38,6 +38,31 @@ HWY_INLINE void VStore(V v, D d, T* ptr, std::size_t vec_idx) noexcept {
   hn::StoreU(v, d, ptr + vec_idx * hn::Lanes(d));
 }
 
+// Radix-4 passes over arrays of at least this many bytes store whole cache
+// lines. The drivers enable it on AArch64 only, where it has been measured.
+constexpr std::size_t kWholeLineMinBytes = 32u * 1024u;
+
+// Broadcast twiddle (re, im) of butterfly kWhich (0 or 1) of a two-butterfly
+// step; `wa` points at the real part for the first butterfly. With 16-byte float
+// vectors one load covers both butterflies, so a step holds one register per leg
+// instead of four. The line kernels need that to keep their loops off the stack.
+template <int kWhich, class D, typename T = hn::TFromD<D>, class V = hn::VFromD<D>>
+HWY_INLINE void StepTwiddle(D d, const T* HWY_RESTRICT wa, V& wr, V& wi) noexcept {
+  if constexpr (HWY_MAX_LANES_D(D) * sizeof(T) < 16u) {
+    // narrower vectors never take the line kernels; this only has to compile
+    wr = hn::Set(d, wa[2 * kWhich]);
+    wi = hn::Set(d, wa[2 * kWhich + 1]);
+  } else if constexpr (sizeof(T) == 4) {
+    const auto t = hn::LoadU(d, wa);
+    wr = hn::Broadcast<2 * kWhich>(t);
+    wi = hn::Broadcast<2 * kWhich + 1>(t);
+  } else {
+    const auto t = hn::LoadU(d, wa + 2 * kWhich);
+    wr = hn::Broadcast<0>(t);
+    wi = hn::Broadcast<1>(t);
+  }
+}
+
 // c + scalar * v  (matches pffft SVMADD(f, v, c))
 template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
 HWY_INLINE V SvmAdd(D d, T scalar, V v, V c) noexcept {
