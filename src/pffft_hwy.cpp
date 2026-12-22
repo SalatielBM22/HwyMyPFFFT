@@ -78,6 +78,41 @@ std::size_t scalars_per_transform(std::size_t n, TransformKind kind) noexcept {
 // are >= 4 KiB so ping-pong passes do not 4K-alias page-aligned caller buffers.
 constexpr std::size_t k4KColorBytes = 256;
 
+// Kernels of the target a plan was created for. Resolved once by try_create:
+// the plan's lane count, twiddles and pass geometry are only valid for them,
+// and calls skip Highway's per-call target lookup.
+template <typename T>
+struct KernelTable {
+  decltype(&HWY_STATIC_DISPATCH(TransformScalable<T>)) transform = nullptr;
+  decltype(&HWY_STATIC_DISPATCH(ReorderScalable<T>)) reorder = nullptr;
+  decltype(&HWY_STATIC_DISPATCH(ZConvolveAccumulateScalable<T>)) zconvolve_accumulate = nullptr;
+  decltype(&HWY_STATIC_DISPATCH(ZConvolveNoAccuScalable<T>)) zconvolve_no_accu = nullptr;
+};
+
+// Call only after a dispatched call has initialised Highway's chosen target.
+template <typename T>
+KernelTable<T> resolve_kernels(bool capped4) noexcept {
+  if constexpr (std::is_same_v<T, float>) {
+    if (capped4) {
+      return {HWY_DYNAMIC_POINTER_T(TransformCapped4F32), HWY_DYNAMIC_POINTER_T(ReorderCapped4F32),
+              HWY_DYNAMIC_POINTER_T(ZConvolveAccCapped4F32),
+              HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped4F32)};
+    }
+    return {HWY_DYNAMIC_POINTER_T(TransformScalableF32), HWY_DYNAMIC_POINTER_T(ReorderScalableF32),
+            HWY_DYNAMIC_POINTER_T(ZConvolveAccScalableF32),
+            HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuScalableF32)};
+  } else {
+    if (capped4) {
+      return {HWY_DYNAMIC_POINTER_T(TransformCapped4F64), HWY_DYNAMIC_POINTER_T(ReorderCapped4F64),
+              HWY_DYNAMIC_POINTER_T(ZConvolveAccCapped4F64),
+              HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped4F64)};
+    }
+    return {HWY_DYNAMIC_POINTER_T(TransformScalableF64), HWY_DYNAMIC_POINTER_T(ReorderScalableF64),
+            HWY_DYNAMIC_POINTER_T(ZConvolveAccScalableF64),
+            HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuScalableF64)};
+  }
+}
+
 }  // namespace
 
 template <typename T>
@@ -88,6 +123,7 @@ struct Plan<T>::Impl {
   std::size_t ncvec = 0;
   std::size_t nf = 0;
   bool use_128bit_fallback = false;
+  KernelTable<T> kernels;
   std::size_t scratch_count = 0;
   const char* target_name = "unknown";
   int ifac[detail::kIfacMaxSize]{};
@@ -141,6 +177,7 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
   impl->kind = kind;
   impl->lanes = effective_lanes;
   impl->use_128bit_fallback = fallback_128;
+  impl->kernels = resolve_kernels<T>(fallback_128);
   impl->ncvec = ((kind == TransformKind::kReal) ? (n / 2u) : n) / effective_lanes;
   impl->scratch_count = scalars_per_transform<T>(n, kind);
   impl->target_name = HWY_DYNAMIC_DISPATCH(QueryTargetName)();
@@ -252,29 +289,10 @@ Status Plan<T>::transform_unordered(const T* input,
     active_scratch = impl_->scratch_ptr;
   }
 
-  if constexpr (std::is_same_v<T, float>) {
-    if (impl_->use_128bit_fallback) {
-      return HWY_DYNAMIC_DISPATCH_T(TransformCapped4F32)(
-          input, output.data, active_scratch, impl_->e_twiddles.get(),
-          impl_->pass_twiddles.get(), impl_->w_twiddles.get(), impl_->tile_scratch.get(),
-          impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind, dir, false);
-    }
-    return HWY_DYNAMIC_DISPATCH_T(TransformScalableF32)(
-        input, output.data, active_scratch, impl_->e_twiddles.get(),
-        impl_->pass_twiddles.get(), impl_->w_twiddles.get(), impl_->tile_scratch.get(),
-        impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind, dir, false);
-  } else {
-    if (impl_->use_128bit_fallback) {
-      return HWY_DYNAMIC_DISPATCH_T(TransformCapped4F64)(
-          input, output.data, active_scratch, impl_->e_twiddles.get(),
-          impl_->pass_twiddles.get(), impl_->w_twiddles.get(), impl_->tile_scratch.get(),
-          impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind, dir, false);
-    }
-    return HWY_DYNAMIC_DISPATCH_T(TransformScalableF64)(
-        input, output.data, active_scratch, impl_->e_twiddles.get(),
-        impl_->pass_twiddles.get(), impl_->w_twiddles.get(), impl_->tile_scratch.get(),
-        impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind, dir, false);
-  }
+  return impl_->kernels.transform(
+      input, output.data, active_scratch, impl_->e_twiddles.get(), impl_->pass_twiddles.get(),
+      impl_->w_twiddles.get(), impl_->tile_scratch.get(), impl_->n, impl_->ncvec, impl_->nf,
+      impl_->passes, impl_->kind, dir, false);
 }
 
 template <typename T>
@@ -290,29 +308,10 @@ Status Plan<T>::transform_ordered(const T* input,
     active_scratch = impl_->scratch_ptr;
   }
 
-  if constexpr (std::is_same_v<T, float>) {
-    if (impl_->use_128bit_fallback) {
-      return HWY_DYNAMIC_DISPATCH_T(TransformCapped4F32)(
-          input, output, active_scratch, impl_->e_twiddles.get(),
-          impl_->pass_twiddles.get(), impl_->w_twiddles.get(), impl_->tile_scratch.get(),
-          impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind, dir, true);
-    }
-    return HWY_DYNAMIC_DISPATCH_T(TransformScalableF32)(
-        input, output, active_scratch, impl_->e_twiddles.get(),
-        impl_->pass_twiddles.get(), impl_->w_twiddles.get(), impl_->tile_scratch.get(),
-        impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind, dir, true);
-  } else {
-    if (impl_->use_128bit_fallback) {
-      return HWY_DYNAMIC_DISPATCH_T(TransformCapped4F64)(
-          input, output, active_scratch, impl_->e_twiddles.get(),
-          impl_->pass_twiddles.get(), impl_->w_twiddles.get(), impl_->tile_scratch.get(),
-          impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind, dir, true);
-    }
-    return HWY_DYNAMIC_DISPATCH_T(TransformScalableF64)(
-        input, output, active_scratch, impl_->e_twiddles.get(),
-        impl_->pass_twiddles.get(), impl_->w_twiddles.get(), impl_->tile_scratch.get(),
-        impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind, dir, true);
-  }
+  return impl_->kernels.transform(
+      input, output, active_scratch, impl_->e_twiddles.get(), impl_->pass_twiddles.get(),
+      impl_->w_twiddles.get(), impl_->tile_scratch.get(), impl_->n, impl_->ncvec, impl_->nf,
+      impl_->passes, impl_->kind, dir, true);
 }
 
 template <typename T>
@@ -329,19 +328,7 @@ Status Plan<T>::reorder(ConstUnorderedSpectrumView<T> input,
   T* dst = in_place ? impl_->scratch_ptr : output;
 
   Status st = Status::kOk;
-  if constexpr (std::is_same_v<T, float>) {
-    if (impl_->use_128bit_fallback) {
-      st = HWY_DYNAMIC_DISPATCH_T(ReorderCapped4F32)(input.data, dst, impl_->n, impl_->kind, dir);
-    } else {
-      st = HWY_DYNAMIC_DISPATCH_T(ReorderScalableF32)(input.data, dst, impl_->n, impl_->kind, dir);
-    }
-  } else {
-    if (impl_->use_128bit_fallback) {
-      st = HWY_DYNAMIC_DISPATCH_T(ReorderCapped4F64)(input.data, dst, impl_->n, impl_->kind, dir);
-    } else {
-      st = HWY_DYNAMIC_DISPATCH_T(ReorderScalableF64)(input.data, dst, impl_->n, impl_->kind, dir);
-    }
-  }
+  st = impl_->kernels.reorder(input.data, dst, impl_->n, impl_->kind, dir);
 
   if (st == Status::kOk && in_place) {
     std::memcpy(output, dst, impl_->scratch_count * sizeof(T));
@@ -365,23 +352,8 @@ Status Plan<T>::zconvolve_accumulate(ConstUnorderedSpectrumView<T> dft_a,
   }
   const std::size_t total_scalars = impl_->scratch_count;
 
-  if constexpr (std::is_same_v<T, float>) {
-    if (impl_->use_128bit_fallback) {
-      HWY_DYNAMIC_DISPATCH_T(ZConvolveAccCapped4F32)(
-          dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind, scale);
-    } else {
-      HWY_DYNAMIC_DISPATCH_T(ZConvolveAccScalableF32)(
-          dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind, scale);
-    }
-  } else {
-    if (impl_->use_128bit_fallback) {
-      HWY_DYNAMIC_DISPATCH_T(ZConvolveAccCapped4F64)(
-          dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind, scale);
-    } else {
-      HWY_DYNAMIC_DISPATCH_T(ZConvolveAccScalableF64)(
-          dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind, scale);
-    }
-  }
+  impl_->kernels.zconvolve_accumulate(dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind,
+                                      scale);
   return Status::kOk;
 }
 
@@ -401,23 +373,8 @@ Status Plan<T>::zconvolve_no_accu(ConstUnorderedSpectrumView<T> dft_a,
   }
   const std::size_t total_scalars = impl_->scratch_count;
 
-  if constexpr (std::is_same_v<T, float>) {
-    if (impl_->use_128bit_fallback) {
-      HWY_DYNAMIC_DISPATCH_T(ZConvolveNoAccuCapped4F32)(
-          dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind, scale);
-    } else {
-      HWY_DYNAMIC_DISPATCH_T(ZConvolveNoAccuScalableF32)(
-          dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind, scale);
-    }
-  } else {
-    if (impl_->use_128bit_fallback) {
-      HWY_DYNAMIC_DISPATCH_T(ZConvolveNoAccuCapped4F64)(
-          dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind, scale);
-    } else {
-      HWY_DYNAMIC_DISPATCH_T(ZConvolveNoAccuScalableF64)(
-          dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind, scale);
-    }
-  }
+  impl_->kernels.zconvolve_no_accu(dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind,
+                                   scale);
   return Status::kOk;
 }
 

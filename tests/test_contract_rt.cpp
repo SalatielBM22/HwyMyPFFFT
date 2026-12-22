@@ -9,10 +9,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include <string>
 #include <vector>
 
+#include <hwy/aligned_allocator.h>
 #include <hwy/targets.h>
 
 #include "hwymypffft/hwymypffft.hpp"
@@ -219,6 +221,59 @@ bool test_dynamic_dispatch_switching() {
   return check(have_ref, "at least one Highway target exercised");
 }
 
+// A plan is bound to the SIMD target it was created for: its spectrum layout
+// (lane count), twiddles and pass geometry are only valid for that target's
+// kernels. Changing the active target afterwards must not affect the plan.
+template <typename T>
+bool test_plan_keeps_creation_target() {
+  const std::int64_t all_targets = hwy::SupportedTargets();
+  std::int64_t last = 0;  // highest set bit: the least capable target
+  for (std::int64_t t = all_targets; t != 0; t &= (t - 1)) last = t & -t;
+
+  constexpr std::size_t n = 512;
+  for (const auto kind : {hwymypffft::TransformKind::kReal, hwymypffft::TransformKind::kComplex}) {
+    hwymypffft::Plan<T> plan;
+    if (!check(hwymypffft::Plan<T>::try_create(n, kind, plan) == hwymypffft::Status::kOk,
+               "plan for target binding")) {
+      return false;
+    }
+    const std::size_t size = (kind == hwymypffft::TransformKind::kReal) ? n : 2 * n;
+    const auto run = [&plan, size]() {
+      auto in = hwy::AllocateAligned<T>(size);
+      auto spec = hwy::AllocateAligned<T>(size);
+      auto acc = hwy::AllocateAligned<T>(size);
+      auto prod = hwy::AllocateAligned<T>(size);
+      auto canon = hwy::AllocateAligned<T>(size);
+      std::vector<T> out(5 * size, T{0});
+      for (std::size_t i = 0; i < size; ++i) {
+        in[i] = static_cast<T>(std::sin(0.13 * static_cast<double>(i)));
+        acc[i] = T{0};
+      }
+      const auto cs = plan.bind_spectrum(static_cast<const T*>(spec.get()));
+      (void)plan.transform_ordered(in.get(), out.data(), nullptr, hwymypffft::Direction::kForward);
+      (void)plan.transform_unordered(in.get(), plan.bind_spectrum(spec.get()), nullptr,
+                                     hwymypffft::Direction::kForward);
+      (void)plan.zconvolve_accumulate(cs, cs, plan.bind_spectrum(acc.get()), T{0.5});
+      (void)plan.zconvolve_no_accu(cs, cs, plan.bind_spectrum(prod.get()), T{0.5});
+      (void)plan.reorder(cs, canon.get(), hwymypffft::Direction::kForward);
+      std::memcpy(out.data() + size, spec.get(), size * sizeof(T));
+      std::memcpy(out.data() + 2 * size, acc.get(), size * sizeof(T));
+      std::memcpy(out.data() + 3 * size, prod.get(), size * sizeof(T));
+      std::memcpy(out.data() + 4 * size, canon.get(), size * sizeof(T));
+      return out;
+    };
+    const std::vector<T> before = run();
+    hwy::DisableTargets(all_targets & ~last);
+    const std::vector<T> after = run();
+    hwy::DisableTargets(0);
+    if (!check(std::memcmp(before.data(), after.data(), before.size() * sizeof(T)) == 0,
+               "plan keeps its creation target after the active target changes")) {
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 int main() {
@@ -226,7 +281,9 @@ int main() {
       !test_zero_heap_allocations<float>() ||
       !test_zero_heap_allocations<double>() ||
       !test_c_api() ||
-      !test_dynamic_dispatch_switching()) {
+      !test_dynamic_dispatch_switching() ||
+      !test_plan_keeps_creation_target<float>() ||
+      !test_plan_keeps_creation_target<double>()) {
     return 1;
   }
   std::printf("All contract, RT zero-allocation, C API, and dynamic dispatch tests passed.\n");
