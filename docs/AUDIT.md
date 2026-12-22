@@ -20,7 +20,7 @@ It also fails on `-ffast-math`, `-Ofast` or `-funsafe-math-optimizations` in pro
 - Counts depend on compiler version and flags. CI pins the runner image (`ubuntu-26.04`); other toolchains may report different numbers.
 - Raising an entry requires a reason and a measurement in the pull request.
 
-Current x86-64 AVX2 entries:
+Current x86-64 AVX2 entries, taken from the CI toolchain (Clang 21.1.8). Clang 20 emits one instruction fewer in `RealFinalize` (69 instead of 70) and passes with a `NOTE`:
 
 | Kernels | Why |
 | :--- | :--- |

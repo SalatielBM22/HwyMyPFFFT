@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/audit_asm.py on synthetic disassembly."""
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -115,7 +117,8 @@ class FastMathGate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "compile_commands.json"
             p.write_text(json.dumps(entries), encoding="utf-8")
-            return audit_asm.check_compile_commands(p)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return audit_asm.check_compile_commands(p)
 
     def entry(self, flags):
         src = str(REPO_ROOT / "src" / "pffft_hwy.cpp")
@@ -131,7 +134,8 @@ class FastMathGate(unittest.TestCase):
         self.assertFalse(self.run_gate([{"file": "/elsewhere/a.cpp", "command": "c++"}]))
 
     def test_missing_file_fails_closed(self):
-        self.assertFalse(audit_asm.check_compile_commands(Path("/nonexistent/cc.json")))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(audit_asm.check_compile_commands(Path("/nonexistent/cc.json")))
 
 
 class Budget(unittest.TestCase):

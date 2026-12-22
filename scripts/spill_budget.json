@@ -1,7 +1,7 @@
 {
   "x86_64": {
     "hwymypffft::N_AVX2::": {
-      "RealFinalize<Simd<float,8>, float>": 69,
+      "RealFinalize<Simd<float,8>, float>": 70,
       "CplxFinalize<Simd<float,8>, float>": 72,
       "RealPreprocess<Simd<float,8>, float>": 72,
       "CplxPreprocess<Simd<float,8>, float>": 70,
