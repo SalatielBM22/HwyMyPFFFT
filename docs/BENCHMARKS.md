@@ -37,13 +37,15 @@ CTest runs a short version (`hwymypffft_bench_isa`, `N = 128` and `16384`).
 
 The `Benchmarks` workflow runs on pull requests and pushes to `main`, on an x86-64 and an ARM64 runner, with `N = 64 … 1048576`. The report is in the run summary; CSV files are attached as artifacts.
 
-Hosted runners are shared virtual machines and their CPU model changes between runs. Read ratios next to the A/A drift: typically under 1%, with single cells above 10%.
+Hosted runners are shared virtual machines and their CPU model changes between runs. Read ratios next to the A/A drift: medians of about 1% or less, with single cells up to 16%.
 
 ## Snapshot: 2026-12-22
 
-[CI run 51170999419](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51170999419), Clang 21.1.8. Ratio = upstream median time / this library's median time, **above 1.00 this library is faster**. Each cell is the lowest and highest ratio over `N = 256 … 1048576`.
+Two CI runs of the same library code, Clang 21.1.8, on the CPUs the hosted runners happened to have: [51170999419](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51170999419) and [51174661773](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51174661773). Ratio = upstream median time / this library's median time, **above 1.00 this library is faster**. Each cell is the lowest and highest ratio over `N = 256 … 1048576`.
 
-**x86-64, AMD EPYC 7763**
+### x86-64
+
+**AMD EPYC 7763**
 
 | Operations | AVX2 | SSE4 | SSSE3 | SSE2 |
 | :--- | :---: | :---: | :---: | :---: |
@@ -53,7 +55,19 @@ Hosted runners are shared virtual machines and their CPU model changes between r
 | `double` real, ordered | 0.76–0.84 | 0.75–0.89 | 0.73–0.90 | 0.69–0.93 |
 | `double` complex | 0.73–1.02 | 0.70–1.00 | 0.73–1.02 | 0.71–1.00 |
 
-**ARM64, Neoverse-N2**
+**Intel Xeon 6975P-C** (dispatch picks `AVX3_SPR`; the ranges for `AVX3_DL` and `AVX3` end within 0.07 of its ranges)
+
+| Operations | AVX3_SPR | AVX2 | SSE4 | SSSE3 | SSE2 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `float` real transforms | 0.67–0.99 | 0.52–1.25 | 0.46–0.92 | 0.46–0.89 | 0.47–0.92 |
+| `float` complex transforms | 0.54–1.23 | 0.57–1.39 | 0.57–0.98 | 0.56–0.98 | 0.55–0.99 |
+| `float` convolution | 0.68–2.07 | 1.00–1.85 | 0.73–1.00 | 0.71–1.13 | 0.71–1.03 |
+| `double` real, ordered | 0.58–1.37 | 0.41–0.91 | 0.51–0.90 | 0.51–0.92 | 0.51–0.90 |
+| `double` complex | 0.53–1.49 | 0.49–0.90 | 0.54–1.06 | 0.53–1.06 | 0.53–0.95 |
+
+### ARM64
+
+**Neoverse-N2**
 
 | Operations | SVE2_128 | NEON_BF16 | NEON | NEON_WITHOUT_AES |
 | :--- | :---: | :---: | :---: | :---: |
@@ -63,8 +77,19 @@ Hosted runners are shared virtual machines and their CPU model changes between r
 | `double` real, ordered | 0.78–0.81 | 0.84–0.94 | 0.87–0.95 | 0.87–0.94 |
 | `double` complex | 0.76–0.88 | 0.79–0.97 | 0.79–1.00 | 0.78–0.98 |
 
-What stands out:
+**Neoverse-V3**
 
-- At `N = 64`, convolution is well behind: 0.48–0.53 on x86-64 and 0.71–0.81 on ARM64.
-- On Neoverse-N2, dynamic dispatch picks `SVE2_128`, which is slower than the `NEON` target on the same machine.
+| Operations | SVE2_128 | NEON_BF16 | NEON | NEON_WITHOUT_AES |
+| :--- | :---: | :---: | :---: | :---: |
+| `float` real transforms | 0.67–0.93 | 0.73–1.00 | 0.72–1.00 | 0.72–1.00 |
+| `float` complex transforms | 0.65–0.91 | 0.74–1.04 | 0.73–1.05 | 0.74–1.05 |
+| `float` convolution | 0.85–0.95 | 0.97–1.05 | 0.96–1.04 | 0.97–1.06 |
+| `double` real, ordered | 0.69–0.82 | 0.72–0.91 | 0.72–0.90 | 0.72–0.90 |
+| `double` complex | 0.80–0.88 | 0.90–1.02 | 0.90–1.06 | 0.90–1.00 |
+
+### What stands out
+
+- On x86-64 the result depends on the CPU. `float` on AVX2 is mostly ahead on the EPYC, but on the Xeon it falls behind at large `N`: at `N = 1048576` the `float` transforms run at 0.52–0.72 on `AVX3_SPR` and `AVX2`.
+- At `N = 64`, convolution is behind everywhere: 0.41–0.53 on x86-64 and 0.71–0.92 on ARM64.
+- On both ARM64 CPUs dynamic dispatch picks `SVE2_128`, which is slower than the `NEON` target on the same machine in all 64 cells of each run.
 - `float` on the SSE targets and `double` on x86-64 trail upstream at most sizes.
