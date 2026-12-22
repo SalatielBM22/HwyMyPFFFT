@@ -89,8 +89,8 @@ int main(void) {
 
 | ISA / Highway Target | `float` Lanes | `double` Lanes | Small-$N$ Fallback | Verification Status |
 | :--- | :---: | :---: | :---: | :--- |
-| **ARM NEON / NEON_WITHOUT_AES** | 4 | 2 | N/A (`W <= 4`) | `CI_TESTED` on Neoverse-N2 ([benchmarks](docs/BENCHMARKS.md) with numerical gate); `HOST_TESTED` on Cortex-A78/A55 (Dynamic + Static + ASan/UBSan) |
-| **ARM NEON_BF16 / SVE2_128** | 4 | 2 | N/A (`W <= 4`) | `CI_TESTED` on Neoverse-N2 (tests and benchmarks); `SVE2_128` is slower than `NEON` there |
+| **ARM NEON / NEON_WITHOUT_AES** | 4 | 2 | N/A (`W <= 4`) | `CI_TESTED` on Neoverse-N2 and V3 ([benchmarks](docs/BENCHMARKS.md) with numerical gate); `HOST_TESTED` on Cortex-A78/A55 (Dynamic + Static + ASan/UBSan) |
+| **ARM NEON_BF16 / SVE2_128** | 4 | 2 | N/A (`W <= 4`) | `CI_TESTED` on Neoverse-N2 and V3 (tests and benchmarks); `SVE2_128` is slower than `NEON` on both |
 | **x86-64 AVX2+FMA** | 8 | 4 | `CappedTag<T, 4>` for `float` | `CI_TESTED` (dynamic and static dispatch; benchmarks; asm audit with a [stack budget](docs/AUDIT.md)) |
 | **x86-64 SSE2 / SSSE3 / SSE4** | 4 | 2 | N/A | `CI_TESTED` (benchmarks with numerical gate, `N = 64 … 1048576`; not audited) |
 | **x86-64 AVX-512** | 16 | 8 | `CappedTag<T, 4>` | `MANUAL` (tests and benchmark gate on an Intel Xeon, 2026-12-22; in CI only when the runner CPU has it; audit not clean) |
@@ -257,7 +257,7 @@ Values rounded per ABNT NBR 5891:2014; `Ratio = median(PFFFT) / median(HwyMyPFFF
 ## Open Items
 
 - The assembly audit runs in CI for x86-64 AVX2 only; NEON is audited by hand and AVX-512 is not clean.
-- Speed gaps to upstream measured in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md): convolution at `N = 64`, `float` on SSE targets, `double` on x86-64, and `SVE2_128` being slower than `NEON` on Neoverse-N2.
+- Speed gaps to upstream measured in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md): large `N` on Intel Xeon (`float` 0.52–0.72 at `N = 1048576`), convolution at `N = 64`, `float` on SSE targets, `double` on x86-64, and `SVE2_128` being slower than `NEON` on Neoverse-N2 and V3.
 - Upstream's splitting of large arrays into cache-sized blocks is not ported.
 - Untried ideas from [`JuliaMath/FFTL.jl`](https://github.com/JuliaMath/FFTL.jl): radix-8 in the middle passes on ARM, and `FCMLA` (needs another data layout). No FFTL code or technique is in this library.
 - The C ABI lacks `reorder` and `zconvolve_no_accu`.
