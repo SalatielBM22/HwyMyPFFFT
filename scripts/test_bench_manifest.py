@@ -30,10 +30,12 @@ class Manifest(unittest.TestCase):
             git(repo, "add", "a")
             git(repo, "commit", "-qm", "one")
             (repo / "untracked").write_text("x")
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo,
+                                           text=True).strip()
             clean = self.build(repo)
             (repo / "a").write_text("2")
             dirty = self.build(repo)
-        self.assertEqual(len(clean["commit"]), 40)
+        self.assertEqual(clean["commit"], head)
         self.assertFalse(clean["dirty"])
         self.assertTrue(dirty["dirty"])
         self.assertEqual(
@@ -64,6 +66,23 @@ class Manifest(unittest.TestCase):
         self.assertEqual(made["compiler"], "unknown")
         self.assertEqual(made["commit"], "unknown")
         self.assertEqual(made["highway_sha"], "unknown")
+        self.assertIsNone(made["dirty"])
+
+    def test_a_symlinked_prefix_is_still_redacted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, real = Path(tmp) / "repo", Path(tmp) / "real"
+            build = repo / "build"
+            build.mkdir(parents=True)
+            real.mkdir()
+            link = Path(tmp) / "link"
+            link.symlink_to(real)
+            fake = repo / "c++"
+            fake.write_text(f"#!{sys.executable}\nprint('clang in {real.resolve()}/bin')\n")
+            fake.chmod(0o755)
+            (build / "CMakeCache.txt").write_text(f"CMAKE_CXX_COMPILER:FILEPATH={fake}\n")
+            with mock.patch.dict("os.environ", {"PREFIX": str(link)}):
+                made = self.build(repo, build_dir=build)
+        self.assertEqual(made["compiler"], "clang in <PREFIX>/bin")
 
 
 class CpuModel(unittest.TestCase):
@@ -73,6 +92,20 @@ class CpuModel(unittest.TestCase):
         if "-e=CPU,MODELNAME" in cmd:
             return "CPU MODELNAME\n  0 Cortex-A55\n  7 Cortex-A78"
         return "Model name:    Cortex-A55\nModel name:    Cortex-A78"
+
+    def test_blank_and_repeated_names_are_dropped(self):
+        def lscpu(cmd, cwd=None):
+            if "-e=CPU,MODELNAME" in cmd:
+                return "CPU MODELNAME\n  0 -"
+            return "Model name: A78\nModel name: -\nModel name: A78"
+        with mock.patch.object(bench_manifest, "_capture", lscpu):
+            self.assertEqual(bench_manifest.cpu_model(0), "A78")
+
+    def test_lscpu_is_asked_in_the_c_locale(self):
+        with mock.patch.object(subprocess, "check_output", return_value="") as run:
+            bench_manifest.cpu_model(0)
+        locales = [c.kwargs["env"]["LC_ALL"] for c in run.call_args_list if c.args[0][0] == "lscpu"]
+        self.assertEqual(locales, ["C", "C"])
 
     def test_a_pinned_run_is_named_after_the_core_it_ran_on(self):
         with mock.patch.object(bench_manifest, "_capture", self.lscpu):

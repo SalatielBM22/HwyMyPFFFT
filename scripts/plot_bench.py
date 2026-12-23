@@ -135,9 +135,9 @@ def geomean_series(rows: list[dict], target: str) -> dict[int, float]:
 
 
 def _size_label(n: int) -> str:
-    if n >= 1 << 20:
+    if n >= 1 << 20 and n % (1 << 20) == 0:
         return f"{n >> 20}M"
-    return f"{n >> 10}k" if n >= 1024 else str(n)
+    return f"{n >> 10}k" if n >= 1024 and n % 1024 == 0 else str(n)
 
 
 def _axes_style(ax, sizes: list[int]) -> None:

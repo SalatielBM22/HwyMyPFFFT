@@ -79,14 +79,18 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     targets = list_targets(args.bench_bin)
-    if not targets:
-        print("ERROR: the benchmark lists no runnable target", file=sys.stderr)
+    default_targets = (list_targets(args.default_bench_bin) if args.default_bench_bin
+                       else targets)
+    if not targets or not default_targets:
+        print("ERROR: a benchmark lists no runnable target", file=sys.stderr)
         return 1
 
     rows: list[dict] = []
     failed: list[str] = []
+    (out_dir / "results.csv").unlink(missing_ok=True)
     for target in targets:
         path = out_dir / f"{target}.csv"
+        path.unlink(missing_ok=True)
         cmd = [args.bench_bin, "--target", target, "--sizes", args.sizes,
                "--rounds", str(args.rounds), "--rt-samples", str(args.rt_samples),
                "--csv", str(path)]
@@ -94,8 +98,9 @@ def main(argv: list[str] | None = None) -> int:
             cmd += ["--cpu", str(args.cpu)]
         print("Running:", " ".join(cmd), flush=True)
         if subprocess.run(cmd).returncode != 0:
+            # Its CSV stays for diagnosis; a run that failed is not a result.
             failed.append(target)
-        if path.exists():
+        elif path.exists():
             with path.open(newline="") as handle:
                 rows += list(csv.DictReader(handle))
 
@@ -104,8 +109,6 @@ def main(argv: list[str] | None = None) -> int:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
-    default_targets = (list_targets(args.default_bench_bin) if args.default_bench_bin
-                       else targets)
     manifest = bench_manifest.build_manifest(
         repo=REPO, build_dir=Path(args.build_dir or Path(args.bench_bin).parent),
         label=args.label, cpu_pinned=args.cpu, rounds=args.rounds, rt_samples=args.rt_samples,

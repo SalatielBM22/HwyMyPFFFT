@@ -17,8 +17,9 @@ UNKNOWN = "unknown"
 
 def _capture(cmd: list[str], cwd: Path | None = None) -> str | None:
     try:
-        return subprocess.check_output(cmd, cwd=cwd, text=True,
-                                       stderr=subprocess.DEVNULL).strip()
+        # The C locale keeps the labels that are parsed out of lscpu in English.
+        return subprocess.check_output(cmd, cwd=cwd, text=True, stderr=subprocess.DEVNULL,
+                                       env={**os.environ, "LC_ALL": "C"}).strip()
     except (OSError, subprocess.CalledProcessError):
         return None
 
@@ -28,21 +29,24 @@ def cpu_model(cpu: int = -1) -> str:
     if cpu >= 0:
         for line in (_capture(["lscpu", "-e=CPU,MODELNAME"]) or "").splitlines()[1:]:
             number, _, name = line.strip().partition(" ")
-            if number == str(cpu) and name.strip():
+            if number == str(cpu) and name.strip() not in ("", "-"):
                 return name.strip()
-    names = [line.split(":", 1)[1].strip()
+    found = [line.split(":", 1)[1].strip()
              for line in (_capture(["lscpu"]) or "").splitlines()
              if line.startswith("Model name:")]
+    names = [name for name in dict.fromkeys(found) if name not in ("", "-")]
     return " + ".join(names) or platform.processor() or platform.machine() or UNKNOWN
 
 
 def _redact(text: str, repo: Path, build_dir: Path) -> str:
     # The build directory is usually inside the repository, so it goes first.
-    paths = [(str(build_dir.resolve()), "<BUILD>"), (str(repo.resolve()), "<REPO>"),
+    roots = [(str(build_dir), "<BUILD>"), (str(repo), "<REPO>"),
              (str(Path.home()), "<HOME>"), (os.environ.get("PREFIX", ""), "<PREFIX>")]
-    for path, token in paths:
+    for path, token in roots:
         if len(path) > 1:
-            text = text.replace(path, token)
+            # A tool may print the path behind a symlink as well as the given one.
+            for spelling in (str(Path(path).resolve()), path):
+                text = text.replace(spelling, token)
     return text
 
 
@@ -79,7 +83,7 @@ def build_manifest(*, repo: Path, build_dir: Path, label: str, cpu_pinned: int, 
         "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "label": label,
         "commit": commit or UNKNOWN,
-        "dirty": bool(changed),
+        "dirty": None if changed is None else bool(changed),
         "github_run_id": env.get("GITHUB_RUN_ID", ""),
         "machine": f"{platform.system()} {platform.machine()}",
         "cpu_model": cpu_model(cpu_pinned),

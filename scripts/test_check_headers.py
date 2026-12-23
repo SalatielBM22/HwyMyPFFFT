@@ -32,9 +32,10 @@ class Headers(unittest.TestCase):
     def test_every_source_needs_the_project_notice(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tree(tmp, {"src/a.cpp": OURS, "include/x/b.h": "#pragma once\n",
-                              "tests/c.c": "\n\n\n\n\n" + OURS, "src/readme.md": ""})
+                              "tests/c.c": "\n\n\n\n\n" + OURS, "src/readme.md": "",
+                              "bench/d.cpp": "int d;\n"})
             problems = check_headers.problems(root)
-        self.assertEqual(sorted(p.split(":")[0] for p in problems), ["include/x/b.h", "tests/c.c"])
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), ["bench/d.cpp", "include/x/b.h", "tests/c.c"])
 
     def test_ported_files_keep_the_upstream_notices(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -43,7 +44,7 @@ class Headers(unittest.TestCase):
                               "src/kernels/new-inl.hpp": OURS})
             problems = check_headers.problems(root)
         self.assertEqual(len(problems), 1, problems)
-        self.assertRegex(problems[0], r"\Asrc/plan_setup.hpp: .*Pommier")
+        self.assertRegex(problems[0], r"\Asrc/plan_setup.hpp: .*Danóczy.*Pommier")
 
     def test_exit_status(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -60,6 +61,9 @@ class Headers(unittest.TestCase):
 
     def test_the_repository_passes(self):
         self.assertEqual(check_headers.problems(check_headers.ROOT), [])
+        # A renamed or split port must stay on the list, or its authors go unchecked.
+        self.assertEqual([n for n in check_headers.PORTED
+                          if not (check_headers.ROOT / n).is_file()], [])
 
 
 if __name__ == "__main__":

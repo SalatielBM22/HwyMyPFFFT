@@ -122,6 +122,16 @@ class Validation(unittest.TestCase):
         for bad in ("0", "-1", "nan", "inf", "", "x"):
             self.refused(make_run(full("AVX2", speedup=bad)), "speedup")
 
+    def test_times_that_are_not_positive_numbers(self):
+        for column in ("hwy_med_ns", "pffft_med_ns"):
+            rows = full("AVX2")
+            rows[0][column] = "0"
+            self.refused(make_run(rows), column)
+
+    def test_a_size_is_shortened_only_when_exact(self):
+        self.assertEqual([plot_bench._size_label(n) for n in (64, 1024, 1536, 3072, 4096, 1 << 20)],
+                         ["64", "1k", "1536", "3k", "4k", "1M"])
+
     def test_nothing_to_draw(self):
         self.refused(make_run([]), "Test CPU: no results")
 

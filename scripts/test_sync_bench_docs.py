@@ -106,6 +106,67 @@ class Tables(unittest.TestCase):
             readme = (root / "README.md").read_text()
         self.assertIn("| Cortex-A78 | `NEON` |", readme)
 
+    def test_noise_is_that_of_the_dispatch_target_only(self):
+        noisy = rows("SSE2", 1.0)
+        for r in noisy:
+            r["aa_drift_pct"] = "9.00"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            write_report(root, "ci", "x86-64", rows("AVX2", 1.0) + noisy, manifest())
+            run_main("--root", tmp)
+            docs = (root / "docs" / "benchmarks" / "README.md").read_text()
+        self.assertIn("median 0.50%, worst cell 0.5%", docs)
+
+    def test_unusable_ratios_are_refused(self):
+        twice = rows("AVX2", 1.0)
+        for data, word in ((rows("AVX2", "nan"), "speedup"), (rows("AVX2", "0"), "speedup"),
+                           (twice + twice[:1], "twice")):
+            with self.subTest(word), tempfile.TemporaryDirectory() as tmp:
+                root = make_root(tmp)
+                write_report(root, "ci", "x86-64", data, manifest())
+                status, text = run_main("--root", tmp)
+                self.assertEqual(status, 1)
+                self.assertIn(word, text)
+
+    def test_only_a_ratio_above_one_is_bold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            write_report(root, "ci", "x86-64", rows("AVX2", 0.996), manifest())
+            run_main("--root", tmp)
+            readme = (root / "README.md").read_text()
+        self.assertIn("| 1.00 |", readme)
+        self.assertNotIn("**", readme)
+
+    def test_each_category_lands_in_its_own_column(self):
+        data = rows("AVX2", 1.0)
+        ratios = {("f32", "real"): "0.1", ("f32", "complex"): "0.2", ("f64", "real"): "0.4",
+                  ("f64", "complex"): "0.5"}
+        for r in data:
+            r["speedup"] = "0.3" if r["op"] == "zconvolve_acc" else ratios[r["dtype"], r["kind"]]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            write_report(root, "ci", "x86-64", data, manifest())
+            run_main("--root", tmp)
+            readme = (root / "README.md").read_text()
+        self.assertIn("| 0.10 | 0.20 | 0.30 | 0.40 | 0.50 |", readme)
+
+    def test_how_a_hand_run_was_made_is_not_overstated(self):
+        for extra, words in (({"cpu_pinned": -1}, "not pinned"),
+                             ({"dirty": None}, "working tree state unknown")):
+            with self.subTest(words), tempfile.TemporaryDirectory() as tmp:
+                root = make_root(tmp)
+                write_report(root, "hosts", "phone", rows("AVX2", 1.0), manifest(**extra))
+                run_main("--root", tmp)
+                self.assertIn(words, (root / "docs" / "benchmarks" / "README.md").read_text())
+
+    def test_a_second_pair_of_markers_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            (root / "README.md").write_text(MARKED + MARKED)
+            status, text = run_main("--root", tmp)
+        self.assertEqual(status, 1)
+        self.assertIn("BENCH_SYNC", text)
+
     def test_charts_are_linked_only_when_they_exist(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)

@@ -69,9 +69,26 @@ def load_reports(root: Path) -> list[Report]:
                 raise ValueError(f"{meta.relative_to(root)} is missing")
             with path.open(newline="") as handle:
                 rows = list(csv.DictReader(handle))
+            _check_rows(rows, path.relative_to(root))
             reports.append(Report(group, path.parent.name, path.parent, rows,
                                   json.loads(meta.read_text(encoding="utf-8"))))
     return reports
+
+
+def _check_rows(rows: list, where: Path) -> None:
+    """A table must not average a ratio that is not a number, or one cell twice."""
+    seen = set()
+    for r in rows:
+        try:
+            usable = 0.0 < float(r["speedup"]) < math.inf
+        except ValueError:
+            usable = False
+        if not usable:
+            raise ValueError(f"{where}: speedup {r['speedup']!r} is not a positive number")
+        cell = (r["target"], r["dtype"], r["kind"], r["op"], r["n"])
+        if cell in seen:
+            raise ValueError(f"{where}: {' '.join(cell)} appears twice")
+        seen.add(cell)
 
 
 def category_stats(rows: list, target: str) -> dict:
@@ -88,7 +105,7 @@ def category_stats(rows: list, target: str) -> dict:
 
 
 def _ratio(value: float) -> str:
-    return f"**{value:.2f}**" if round(value, 2) >= 1.0 else f"{value:.2f}"
+    return f"**{value:.2f}**" if round(value, 2) > 1.0 else f"{value:.2f}"
 
 
 def _header(first: list[str]) -> list[str]:
@@ -113,9 +130,13 @@ def _section(report: Report) -> list[str]:
     commit = str(meta["commit"])[:7]
     if meta.get("dirty"):
         commit += " with uncommitted changes"
+    elif meta.get("dirty") is None:
+        commit += " (working tree state unknown)"
     run = meta.get("github_run_id")
+    cpu = meta.get("cpu_pinned", -1)
+    pinned = f"pinned to CPU {cpu}" if cpu >= 0 else "not pinned"
     origin = (f"CI run [{run}](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/{run})"
-              if run else f"measured by hand, pinned to CPU {meta.get('cpu_pinned')}")
+              if run else f"measured by hand, {pinned}")
     lines = [
         f"### {report.title}",
         "",
@@ -131,7 +152,8 @@ def _section(report: Report) -> list[str]:
     stats = category_stats(report.rows, report.target)
     lines.append("| ratio | " + " | ".join(
         f"{_ratio(mean)} ({low:.2f}–{high:.2f})" for mean, low, high in stats.values()) + " |")
-    drift = sorted(float(r["aa_drift_pct"]) for r in report.rows)
+    drift = sorted(float(r["aa_drift_pct"]) for r in report.rows
+                   if r["target"] == report.target)
     middle = len(drift) // 2
     median = drift[middle] if len(drift) % 2 else (drift[middle - 1] + drift[middle]) / 2
     lines += ["", f"A/A noise: median {median:.2f}%, worst cell {drift[-1]:.1f}%."]
@@ -153,8 +175,8 @@ def docs_block(reports: list[Report]) -> str:
 def replace_block(text: str, body: str, path: Path) -> str:
     head, start, rest = text.partition(START)
     _, end, tail = rest.partition(END)
-    if not start or not end:
-        raise ValueError(f"{path.name}: BENCH_SYNC markers not found")
+    if not start or not end or text.count(START) != 1 or text.count(END) != 1:
+        raise ValueError(f"{path.name}: needs exactly one pair of BENCH_SYNC markers")
     return f"{head}{start}\n{body}\n{end}{tail}"
 
 
