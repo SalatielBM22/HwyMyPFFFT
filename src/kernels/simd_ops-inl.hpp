@@ -157,12 +157,14 @@ template <class D, class V = hn::VFromD<D>>
 HWY_INLINE void Transpose2x2([[maybe_unused]] D d,
                              [[maybe_unused]] V& r0,
                              [[maybe_unused]] V& r1) noexcept {
+#if HWY_TARGET != HWY_SCALAR  // no interleave or concat ops there
   if constexpr (hn::MaxLanes(D{}) >= 2u) {
     const V t0 = hn::InterleaveLower(d, r0, r1);
     const V t1 = hn::InterleaveUpper(d, r0, r1);
     r0 = t0;
     r1 = t1;
   }
+#endif
 }
 
 // 4x4 in-register transpose (for lanes == 4):
@@ -175,6 +177,7 @@ HWY_INLINE void Transpose4x4([[maybe_unused]] D d,
                              [[maybe_unused]] V& r1,
                              [[maybe_unused]] V& r2,
                              [[maybe_unused]] V& r3) noexcept {
+#if HWY_TARGET != HWY_SCALAR  // no interleave or concat ops there
   if constexpr (hn::MaxLanes(D{}) >= 4u) {
     const V t0 = hn::InterleaveLower(d, r0, r1);
     const V t1 = hn::InterleaveUpper(d, r0, r1);
@@ -194,6 +197,7 @@ HWY_INLINE void Transpose4x4([[maybe_unused]] D d,
       r3 = hn::ConcatUpperUpper(d, t3, t1);
     }
   }
+#endif
 }
 
 // 8x8 in-register transpose (for lanes == 8):
@@ -211,6 +215,7 @@ HWY_INLINE void Transpose8x8([[maybe_unused]] D d,
                              [[maybe_unused]] V& r5,
                              [[maybe_unused]] V& r6,
                              [[maybe_unused]] V& r7) noexcept {
+#if HWY_TARGET != HWY_SCALAR  // no interleave or concat ops there
   if constexpr (hn::MaxLanes(D{}) >= 8u) {
     if constexpr (sizeof(T) == 4) {
       // 2 blocks of 4 floats (256-bit)
@@ -271,6 +276,7 @@ HWY_INLINE void Transpose8x8([[maybe_unused]] D d,
       r7 = hn::ConcatUpperUpper(d, b7, b3);
     }
   }
+#endif
 }
 
 }  // namespace HWY_NAMESPACE

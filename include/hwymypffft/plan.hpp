@@ -82,15 +82,17 @@ class Plan {
   }
 
   // Real-time safe execution entry points (zero heap allocations, noexcept).
-  // If `scratch` is nullptr, uses the plan's pre-allocated aligned scratch buffer.
   //
-  // Thread-safety contract:
-  //   A single Plan<T> instance is NOT thread-safe for concurrent execution
-  //   across threads (its internal `scratch` and `tile_scratch` buffers are
-  //   mutated during transform_* and in-place reorder, even when a caller
-  //   supplies an external `scratch` pointer). Create one Plan<T> per worker
-  //   thread or synchronize access externally. `zconvolve_*` is stateless and
-  //   safe for concurrent calls on distinct output buffers.
+  // Thread safety: any number of threads may share one Plan<T>.
+  //   - With a `scratch` buffer of their own (scratch_elements() scalars, not
+  //     the input or output buffer), transforms never touch shared memory.
+  //   - With `scratch` == nullptr (or aliasing input/output), and for in-place
+  //     reorder, the work area is on the stack when it is at most 16 KiB. Above
+  //     that the call borrows the plan's buffer and returns Status::kPlanBusy,
+  //     leaving the output untouched, if another thread holds it. reorder takes
+  //     no scratch: with a separate output it never touches shared memory.
+  //   - zconvolve_* is stateless (concurrent calls need distinct outputs).
+  // Creating, moving or destroying a plan still needs exclusive access.
   [[nodiscard]] Status transform_unordered(const T* input,
                                            UnorderedSpectrumView<T> output,
                                            T* scratch,

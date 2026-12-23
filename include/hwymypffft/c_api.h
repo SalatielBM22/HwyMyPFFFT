@@ -14,14 +14,16 @@ extern "C" {
  * multiple of 32 for real transforms and of 16 for complex transforms.
  *
  * Buffers hold N scalars (real) or 2*N interleaved scalars (complex) and need
- * only the natural alignment of the scalar type. `scratch` has the same length;
- * pass NULL to use the plan's own buffer. Transforms are unscaled: backward
+ * only the natural alignment of the scalar type. `scratch` has the same length.
+ * With NULL the work area is on the stack up to 16 KiB; above that the plan's
+ * own buffer is used, one call at a time. Transforms are unscaled: backward
  * after forward multiplies by N.
  *
  * Functions returning int give a hwymypffft::Status value: 0 ok, 1 invalid
- * size, 2 null pointer, 5 incompatible spectrum, 6 allocation failed.
+ * size, 2 null pointer, 5 incompatible spectrum, 6 allocation failed, 8 plan
+ * busy (another thread holds the plan's buffer; the output was not written).
  *
- * A plan must not run transforms on two threads at once.
+ * Threads may share a plan. Pass your own `scratch` to rule out result 8.
  */
 
 typedef struct hwymypffft_plan_f32 hwymypffft_plan_f32;

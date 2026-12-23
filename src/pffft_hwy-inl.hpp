@@ -27,9 +27,14 @@ namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
 
+// Widest vector the transforms use: 512 bits. It bounds the finalize tile, which
+// lives on the stack. Only scalable targets wider than that are affected.
+template <typename T>
+using WideTag = hn::CappedTag<T, 64u / sizeof(T)>;
+
 template <typename T>
 std::size_t QueryActiveLanes() {
-  const hn::ScalableTag<T> d;
+  const WideTag<T> d;
   return hn::Lanes(d);
 }
 
@@ -50,7 +55,7 @@ void ZConvolveAccumulateScalable(const T* a,
                                   std::size_t total_scalars,
                                   TransformKind kind,
                                   T scale) {
-  const hn::ScalableTag<T> d;
+  const WideTag<T> d;
   ZConvolveAccumulateKernel(d, a, b, out, total_scalars, kind, scale);
 }
 
@@ -72,7 +77,7 @@ void ZConvolveNoAccuScalable(const T* a,
                              std::size_t total_scalars,
                              TransformKind kind,
                              T scale) {
-  const hn::ScalableTag<T> d;
+  const WideTag<T> d;
   ZConvolveNoAccuKernel(d, a, b, out, total_scalars, kind, scale);
 }
 
@@ -97,7 +102,6 @@ HWY_INLINE Status TransformInternal(D d,
                                     const T* e_twiddles,
                                     const T* pass_twiddles,
                                     const double* w_twiddles,
-                                    T* tile_scratch,
                                     std::size_t n,
                                     std::size_t ncvec,
                                     std::size_t nf,
@@ -110,6 +114,10 @@ HWY_INLINE Status TransformInternal(D d,
   const bool nf_odd = (nf & 1u) != 0u;
   T* buff[2] = {output, scratch};
   int ib = 0;
+
+  // On the stack so that a plan stays read-only while it runs.
+  constexpr std::size_t kMaxW = hn::MaxLanes(D{});
+  HWY_ALIGN T tile_scratch[2u * kMaxW * kMaxW + 2u * kMaxW];
 
   if (w == 1u) {
     const bool do_reorder = ordered && (kind == TransformKind::kReal);
@@ -206,7 +214,6 @@ Status TransformScalable(const T* in,
                          const T* e_twiddles,
                          const T* pass_twiddles,
                          const double* w_twiddles,
-                         T* tile_scratch,
                          std::size_t n,
                          std::size_t ncvec,
                          std::size_t nf,
@@ -214,9 +221,9 @@ Status TransformScalable(const T* in,
                          TransformKind kind,
                          Direction dir,
                          bool ordered) {
-  const hn::ScalableTag<T> d;
+  const WideTag<T> d;
   return TransformInternal(d, in, out, scratch, e_twiddles, pass_twiddles,
-                           w_twiddles, tile_scratch, n, ncvec, nf, passes, kind, dir, ordered);
+                           w_twiddles, n, ncvec, nf, passes, kind, dir, ordered);
 }
 
 template <typename T>
@@ -226,7 +233,6 @@ Status TransformCapped4(const T* in,
                         const T* e_twiddles,
                         const T* pass_twiddles,
                         const double* w_twiddles,
-                        T* tile_scratch,
                         std::size_t n,
                         std::size_t ncvec,
                         std::size_t nf,
@@ -236,7 +242,7 @@ Status TransformCapped4(const T* in,
                         bool ordered) {
   const hn::CappedTag<T, 4> d;
   return TransformInternal(d, in, out, scratch, e_twiddles, pass_twiddles,
-                           w_twiddles, tile_scratch, n, ncvec, nf, passes, kind, dir, ordered);
+                           w_twiddles, n, ncvec, nf, passes, kind, dir, ordered);
 }
 
 template <typename T>
@@ -245,7 +251,7 @@ Status ReorderScalable(const T* HWY_RESTRICT in,
                        std::size_t n,
                        TransformKind kind,
                        Direction dir) {
-  const hn::ScalableTag<T> d;
+  const WideTag<T> d;
   return RunReorder(d, in, out, n, kind, dir);
 }
 

@@ -6,6 +6,7 @@
 // Translation unit orchestrating Google Highway dynamic/static dispatch.
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <memory>
@@ -78,6 +79,30 @@ std::size_t scalars_per_transform(std::size_t n, TransformKind kind) noexcept {
 // are >= 4 KiB so ping-pong passes do not 4K-alias page-aligned caller buffers.
 constexpr std::size_t k4KColorBytes = 256;
 
+// Calls without a usable caller scratch work on the stack up to this size, so a
+// plan can be shared. Larger ones borrow the plan's buffer, one call at a time.
+constexpr std::size_t kStackScratchBytes = 16u * 1024u;
+
+template <typename T, typename Fn>
+HWY_NOINLINE Status with_stack_scratch(const Fn& fn) noexcept {
+  alignas(64) T buffer[kStackScratchBytes / sizeof(T)];
+  return fn(buffer);
+}
+
+template <typename T, typename Fn>
+Status with_internal_scratch(std::size_t count, std::atomic_flag& busy, T* plan_buffer,
+                             const Fn& fn) noexcept {
+  if (count * sizeof(T) <= kStackScratchBytes) {
+    return with_stack_scratch<T>(fn);
+  }
+  if (busy.test_and_set(std::memory_order_acquire)) {
+    return Status::kPlanBusy;
+  }
+  const Status status = fn(plan_buffer);
+  busy.clear(std::memory_order_release);
+  return status;
+}
+
 // Kernels of the target a plan was created for. Resolved once by try_create:
 // the plan's lane count, twiddles and pass geometry are only valid for them,
 // and calls skip Highway's per-call target lookup.
@@ -132,8 +157,8 @@ struct Plan<T>::Impl {
   hwy::AlignedFreeUniquePtr<T[]> pass_twiddles;
   hwy::AlignedFreeUniquePtr<double[]> w_twiddles;
   hwy::AlignedFreeUniquePtr<T[]> scratch_storage;
-  T* scratch_ptr = nullptr;
-  hwy::AlignedFreeUniquePtr<T[]> tile_scratch;
+  T* scratch_ptr = nullptr;  // null when every call fits on the stack
+  std::atomic_flag scratch_busy;
 };
 
 template <typename T>
@@ -187,21 +212,24 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
       (effective_lanes > 1u) ? (2u * impl->ncvec * (effective_lanes - 1u)) : 1u;
   const std::size_t tw_count = 2u * impl->ncvec + 4u;
   const std::size_t w_tw_count = 4u * effective_lanes;
-  const std::size_t tile_count = 2u * effective_lanes * effective_lanes + 2u * effective_lanes;
 
   const std::size_t scratch_bytes = impl->scratch_count * sizeof(T);
-  const std::size_t color_elems = (scratch_bytes >= 4096u) ? (k4KColorBytes / sizeof(T)) : 0u;
+  const bool needs_buffer = scratch_bytes > kStackScratchBytes;
+  const std::size_t color_elems = k4KColorBytes / sizeof(T);
 
   impl->e_twiddles = hwy::AllocateAligned<T>(e_count);
   impl->pass_twiddles = hwy::AllocateAligned<T>(tw_count);
   impl->w_twiddles = hwy::AllocateAligned<double>(w_tw_count);
-  impl->scratch_storage = hwy::AllocateAligned<T>(impl->scratch_count + color_elems);
-  impl->tile_scratch = hwy::AllocateAligned<T>(tile_count);
+  if (needs_buffer) {
+    impl->scratch_storage = hwy::AllocateAligned<T>(impl->scratch_count + color_elems);
+  }
   if (!impl->e_twiddles || !impl->pass_twiddles || !impl->w_twiddles ||
-      !impl->scratch_storage || !impl->tile_scratch) {
+      (needs_buffer && !impl->scratch_storage)) {
     return Status::kAllocationFailed;
   }
-  impl->scratch_ptr = impl->scratch_storage.get() + color_elems;
+  if (needs_buffer) {
+    impl->scratch_ptr = impl->scratch_storage.get() + color_elems;
+  }
 
   std::memset(impl->pass_twiddles.get(), 0, tw_count * sizeof(T));
   detail::InitFinalizeTwiddles<T>(n, impl->ncvec, effective_lanes, impl->e_twiddles.get());
@@ -284,15 +312,17 @@ Status Plan<T>::transform_unordered(const T* input,
   if (!output.is_valid_for(spectrum_layout())) {
     return Status::kIncompatibleSpectrum;
   }
-  T* active_scratch = (scratch != nullptr) ? scratch : impl_->scratch_ptr;
-  if (active_scratch == output.data || active_scratch == input) {
-    active_scratch = impl_->scratch_ptr;
+  const auto run = [&](T* work) {
+    return impl_->kernels.transform(
+        input, output.data, work, impl_->e_twiddles.get(), impl_->pass_twiddles.get(),
+        impl_->w_twiddles.get(), impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind,
+        dir, false);
+  };
+  if (scratch != nullptr && scratch != output.data && scratch != input) {
+    return run(scratch);
   }
-
-  return impl_->kernels.transform(
-      input, output.data, active_scratch, impl_->e_twiddles.get(), impl_->pass_twiddles.get(),
-      impl_->w_twiddles.get(), impl_->tile_scratch.get(), impl_->n, impl_->ncvec, impl_->nf,
-      impl_->passes, impl_->kind, dir, false);
+  return with_internal_scratch<T>(impl_->scratch_count, impl_->scratch_busy, impl_->scratch_ptr,
+                                  run);
 }
 
 template <typename T>
@@ -303,15 +333,17 @@ Status Plan<T>::transform_ordered(const T* input,
   if (!impl_ || input == nullptr || output == nullptr) {
     return Status::kNullPointer;
   }
-  T* active_scratch = (scratch != nullptr) ? scratch : impl_->scratch_ptr;
-  if (active_scratch == output || active_scratch == input) {
-    active_scratch = impl_->scratch_ptr;
+  const auto run = [&](T* work) {
+    return impl_->kernels.transform(
+        input, output, work, impl_->e_twiddles.get(), impl_->pass_twiddles.get(),
+        impl_->w_twiddles.get(), impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind,
+        dir, true);
+  };
+  if (scratch != nullptr && scratch != output && scratch != input) {
+    return run(scratch);
   }
-
-  return impl_->kernels.transform(
-      input, output, active_scratch, impl_->e_twiddles.get(), impl_->pass_twiddles.get(),
-      impl_->w_twiddles.get(), impl_->tile_scratch.get(), impl_->n, impl_->ncvec, impl_->nf,
-      impl_->passes, impl_->kind, dir, true);
+  return with_internal_scratch<T>(impl_->scratch_count, impl_->scratch_busy, impl_->scratch_ptr,
+                                  run);
 }
 
 template <typename T>
@@ -324,16 +356,17 @@ Status Plan<T>::reorder(ConstUnorderedSpectrumView<T> input,
   if (!input.is_valid_for(spectrum_layout())) {
     return Status::kIncompatibleSpectrum;
   }
-  const bool in_place = (input.data == output);
-  T* dst = in_place ? impl_->scratch_ptr : output;
-
-  Status st = Status::kOk;
-  st = impl_->kernels.reorder(input.data, dst, impl_->n, impl_->kind, dir);
-
-  if (st == Status::kOk && in_place) {
-    std::memcpy(output, dst, impl_->scratch_count * sizeof(T));
+  if (input.data != output) {
+    return impl_->kernels.reorder(input.data, output, impl_->n, impl_->kind, dir);
   }
-  return st;
+  return with_internal_scratch<T>(
+      impl_->scratch_count, impl_->scratch_busy, impl_->scratch_ptr, [&](T* work) {
+        const Status st = impl_->kernels.reorder(input.data, work, impl_->n, impl_->kind, dir);
+        if (st == Status::kOk) {
+          std::memcpy(output, work, impl_->scratch_count * sizeof(T));
+        }
+        return st;
+      });
 }
 
 template <typename T>

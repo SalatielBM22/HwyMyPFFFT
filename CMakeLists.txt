@@ -59,6 +59,9 @@ target_link_libraries(hwymypffft
     hwy
 )
 
+# The public headers need C++20, whatever the consumer's default standard is.
+target_compile_features(hwymypffft PUBLIC cxx_std_20)
+
 if(HWYMYPFFFT_STATIC_DISPATCH)
   target_compile_definitions(hwymypffft PUBLIC HWY_COMPILE_ONLY_STATIC)
 endif()
@@ -159,6 +162,18 @@ if(HWYMYPFFFT_BUILD_TESTS)
   )
   hwymypffft_apply_compile_options(hwymypffft_widths)
   add_test(NAME hwymypffft_widths COMMAND hwymypffft_widths)
+
+  find_package(Threads REQUIRED)
+  add_executable(hwymypffft_threads
+    tests/test_threads.cpp
+  )
+  target_link_libraries(hwymypffft_threads
+    PRIVATE
+      HwyMyPFFFT::hwymypffft
+      Threads::Threads
+  )
+  hwymypffft_apply_compile_options(hwymypffft_threads)
+  add_test(NAME hwymypffft_threads COMMAND hwymypffft_threads)
 endif()
 
 if(HWYMYPFFFT_BUILD_BENCHMARKS)

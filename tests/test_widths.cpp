@@ -41,7 +41,6 @@ bool test_width_transform(D d, std::size_t n, hwymypffft::TransformKind kind) {
   auto p_tw = hwy::AllocateAligned<T>(2u * ncvec + 4u);
   auto w_tw = hwy::AllocateAligned<double>(4u * w);
   auto scratch = hwy::AllocateAligned<T>(count);
-  auto tile = hwy::AllocateAligned<T>(2u * w * w + 2u * w);
   std::memset(p_tw.get(), 0, (2u * ncvec + 4u) * sizeof(T));
 
   hwymypffft::detail::InitFinalizeTwiddles<T>(n, ncvec, w, e_tw.get());
@@ -65,11 +64,11 @@ bool test_width_transform(D d, std::size_t n, hwymypffft::TransformKind kind) {
   }
 
   hwymypffft::HWY_NAMESPACE::TransformInternal(
-      d, in.data(), out.data(), scratch.get(), e_tw.get(), p_tw.get(), w_tw.get(), tile.get(),
+      d, in.data(), out.data(), scratch.get(), e_tw.get(), p_tw.get(), w_tw.get(),
       n, ncvec, nf, passes, kind, hwymypffft::Direction::kForward, true);
 
   hwymypffft::HWY_NAMESPACE::TransformInternal(
-      d, out.data(), rt.data(), scratch.get(), e_tw.get(), p_tw.get(), w_tw.get(), tile.get(),
+      d, out.data(), rt.data(), scratch.get(), e_tw.get(), p_tw.get(), w_tw.get(),
       n, ncvec, nf, passes, kind, hwymypffft::Direction::kBackward, true);
 
   // Compare against upstream pffft_transform_ordered / pffftd_transform_ordered
