@@ -26,6 +26,17 @@ namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
 
+// Widest vector the transforms use: 512 bits. It bounds the finalize tile, which
+// lives on the stack. Only scalable targets wider than that are affected.
+template <typename T>
+using WideTag = hn::CappedTag<T, 64u / sizeof(T)>;
+
+// Targets sixteen lanes wide have an eight-lane tier between their own width and
+// the four-lane fallback. try_create only picks it on them, so elsewhere its
+// entry points forward to the native-width kernels, which are the same width.
+template <typename T>
+inline constexpr bool kHasEightLaneTier = hn::MaxLanes(WideTag<T>()) > 8u;
+
 // Unaligned vector load/store indexed in units of `hn::Lanes(d)`.
 // Safe for arbitrary caller buffers aligned only to alignof(T).
 template <class D, typename T = hn::TFromD<D>>

@@ -52,6 +52,7 @@ ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
 | `hwymypffft_widths` | every kernel width the target has, from 1 lane up, against upstream; whole-line radix-4 stores |
 | `hwymypffft_dispatch_policy` | the width rule and the ARM64 target list |
 | `hwymypffft_threads` | one plan shared by four threads, bit-identical results |
+| `hwymypffft_zero_phase` | zero-phase filtering against a direct circular convolution, on every target |
 | `hwymypffft_bench_isa` | the benchmark on every target the CPU has, with its SNR gate |
 
 Script checks:

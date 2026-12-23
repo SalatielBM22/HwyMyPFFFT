@@ -114,6 +114,7 @@ This installs the library, its headers, the license and the Highway it was built
 - **Scaling.** Transforms are unscaled: backward after forward multiplies by `N`.
 - **Ordered and unordered.** `transform_ordered` gives the usual bin order. `transform_unordered` skips the reordering and gives a layout that depends on the SIMD width; use it for convolution, and `reorder` to convert.
 - **Convolution.** `zconvolve_accumulate` does `out += scale * A * B` and `zconvolve_no_accu` does `out = scale * A * B`, on unordered spectra from the same plan.
+- **Zero-phase filters.** A linear-phase filter centred at t = 0 has a real spectrum: `zconvert_zero_phase` prepares it once and `zconvolve_zero_phase` applies it (real plans).
 - **Errors.** Every call returns a `Status`; nothing throws.
 - **Threads.** Threads may share a plan. Give each one its own `scratch` of `scratch_elements()` scalars. With `nullptr`, or a `scratch` that is also the input or output, the work area is on the stack up to 16 KiB; above that the plan's own buffer is used, and a second caller gets `Status::kPlanBusy`. Creating, moving or destroying a plan needs exclusive access to it.
 

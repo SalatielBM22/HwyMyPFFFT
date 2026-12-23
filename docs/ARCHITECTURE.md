@@ -14,6 +14,7 @@ A direct port of [`marton78/pffft`](https://github.com/marton78/pffft) at commit
 | `src/kernels/finalize*-inl.hpp` | Final combine and initial split across lanes | finalize / preprocess |
 | `src/kernels/reorder-inl.hpp` | Ordered and unordered layouts | `pffft_zreorder` |
 | `src/kernels/convolve-inl.hpp` | Spectral multiply, with the real DC/Nyquist fix-up | `zconvolve_*` |
+| `src/kernels/zero_phase-inl.hpp` | Zero-phase conversion and multiply | `zconvert_zp`, `zconvolve_zp` |
 | `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp` | Per-target entry points, dispatch, `Plan<T>` | `pffft_dispatch.*`, `src/variants/` |
 
 ## Width and dispatch
@@ -52,7 +53,7 @@ Creating, moving or destroying a plan needs exclusive access; everything else ma
 | transform with a caller `scratch` | none |
 | transform with `nullptr` scratch, or in-place `reorder` | none up to 16 KiB (stack); above that the plan's buffer, one caller at a time, others get `kPlanBusy` |
 | `reorder` into a separate output | none |
-| `zconvolve_*` | none; concurrent calls need their own outputs |
+| `zconvolve_*`, zero-phase calls | none; concurrent calls need their own outputs |
 
 ## Known performance gaps
 

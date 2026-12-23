@@ -50,6 +50,17 @@ HWY_EXPORT_T(ZConvolveNoAccuCapped8F32, ZConvolveNoAccuCapped8<float>);
 HWY_EXPORT_T(ZConvolveNoAccuScalableF64, ZConvolveNoAccuScalable<double>);
 HWY_EXPORT_T(ZConvolveNoAccuCapped4F64, ZConvolveNoAccuCapped4<double>);
 
+HWY_EXPORT_T(ZConvertZpScalableF32, ZConvertZeroPhaseScalable<float>);
+HWY_EXPORT_T(ZConvertZpCapped4F32, ZConvertZeroPhaseCapped4<float>);
+HWY_EXPORT_T(ZConvertZpCapped8F32, ZConvertZeroPhaseCapped8<float>);
+HWY_EXPORT_T(ZConvertZpScalableF64, ZConvertZeroPhaseScalable<double>);
+HWY_EXPORT_T(ZConvertZpCapped4F64, ZConvertZeroPhaseCapped4<double>);
+HWY_EXPORT_T(ZConvolveZpScalableF32, ZConvolveZeroPhaseScalable<float>);
+HWY_EXPORT_T(ZConvolveZpCapped4F32, ZConvolveZeroPhaseCapped4<float>);
+HWY_EXPORT_T(ZConvolveZpCapped8F32, ZConvolveZeroPhaseCapped8<float>);
+HWY_EXPORT_T(ZConvolveZpScalableF64, ZConvolveZeroPhaseScalable<double>);
+HWY_EXPORT_T(ZConvolveZpCapped4F64, ZConvolveZeroPhaseCapped4<double>);
+
 HWY_EXPORT_T(TransformScalableF32, TransformScalable<float>);
 HWY_EXPORT_T(TransformCapped4F32, TransformCapped4<float>);
 HWY_EXPORT_T(TransformCapped8F32, TransformCapped8<float>);
@@ -123,6 +134,8 @@ struct KernelTable {
   decltype(&HWY_STATIC_DISPATCH(ReorderScalable<T>)) reorder = nullptr;
   decltype(&HWY_STATIC_DISPATCH(ZConvolveAccumulateScalable<T>)) zconvolve_accumulate = nullptr;
   decltype(&HWY_STATIC_DISPATCH(ZConvolveNoAccuScalable<T>)) zconvolve_no_accu = nullptr;
+  decltype(&HWY_STATIC_DISPATCH(ZConvertZeroPhaseScalable<T>)) zconvert_zp = nullptr;
+  decltype(&HWY_STATIC_DISPATCH(ZConvolveZeroPhaseScalable<T>)) zconvolve_zp = nullptr;
 };
 
 // Call only after a dispatched call has initialised Highway's chosen target.
@@ -132,25 +145,30 @@ KernelTable<T> resolve_kernels(detail::KernelWidth width) noexcept {
     if (width == detail::KernelWidth::kFour) {
       return {HWY_DYNAMIC_POINTER_T(TransformCapped4F32), HWY_DYNAMIC_POINTER_T(ReorderCapped4F32),
               HWY_DYNAMIC_POINTER_T(ZConvolveAccCapped4F32),
-              HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped4F32)};
+              HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped4F32),
+              HWY_DYNAMIC_POINTER_T(ZConvertZpCapped4F32), HWY_DYNAMIC_POINTER_T(ZConvolveZpCapped4F32)};
     }
     if (width == detail::KernelWidth::kEight) {
       return {HWY_DYNAMIC_POINTER_T(TransformCapped8F32), HWY_DYNAMIC_POINTER_T(ReorderCapped8F32),
               HWY_DYNAMIC_POINTER_T(ZConvolveAccCapped8F32),
-              HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped8F32)};
+              HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped8F32),
+              HWY_DYNAMIC_POINTER_T(ZConvertZpCapped8F32), HWY_DYNAMIC_POINTER_T(ZConvolveZpCapped8F32)};
     }
     return {HWY_DYNAMIC_POINTER_T(TransformScalableF32), HWY_DYNAMIC_POINTER_T(ReorderScalableF32),
             HWY_DYNAMIC_POINTER_T(ZConvolveAccScalableF32),
-            HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuScalableF32)};
+            HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuScalableF32),
+              HWY_DYNAMIC_POINTER_T(ZConvertZpScalableF32), HWY_DYNAMIC_POINTER_T(ZConvolveZpScalableF32)};
   } else {
     if (width == detail::KernelWidth::kFour) {
       return {HWY_DYNAMIC_POINTER_T(TransformCapped4F64), HWY_DYNAMIC_POINTER_T(ReorderCapped4F64),
               HWY_DYNAMIC_POINTER_T(ZConvolveAccCapped4F64),
-              HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped4F64)};
+              HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped4F64),
+              HWY_DYNAMIC_POINTER_T(ZConvertZpCapped4F64), HWY_DYNAMIC_POINTER_T(ZConvolveZpCapped4F64)};
     }
     return {HWY_DYNAMIC_POINTER_T(TransformScalableF64), HWY_DYNAMIC_POINTER_T(ReorderScalableF64),
             HWY_DYNAMIC_POINTER_T(ZConvolveAccScalableF64),
-            HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuScalableF64)};
+            HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuScalableF64),
+              HWY_DYNAMIC_POINTER_T(ZConvertZpScalableF64), HWY_DYNAMIC_POINTER_T(ZConvolveZpScalableF64)};
   }
 }
 
@@ -440,6 +458,51 @@ Status Plan<T>::zconvolve_no_accu(ConstUnorderedSpectrumView<T> dft_a,
 
   impl_->kernels.zconvolve_no_accu(dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind,
                                    scale);
+  return Status::kOk;
+}
+
+template <typename T>
+Status Plan<T>::zconvert_zero_phase(ConstUnorderedSpectrumView<T> input,
+                                    UnorderedSpectrumView<T> output,
+                                    T scale) const noexcept {
+  if (!impl_) {
+    return Status::kNullPointer;
+  }
+  if (impl_->kind != TransformKind::kReal) {
+    return Status::kInvalidArgument;
+  }
+  if (input.data == nullptr || output.data == nullptr) {
+    return Status::kNullPointer;
+  }
+  const SpectrumLayoutTag expected = spectrum_layout();
+  if (!input.is_valid_for(expected) || !output.is_valid_for(expected)) {
+    return Status::kIncompatibleSpectrum;
+  }
+  // 1/N here, so that forward, convolve, backward has unit gain.
+  impl_->kernels.zconvert_zp(input.data, output.data, impl_->scratch_count,
+                             scale / static_cast<T>(impl_->n));
+  return Status::kOk;
+}
+
+template <typename T>
+Status Plan<T>::zconvolve_zero_phase(ConstUnorderedSpectrumView<T> x,
+                                     ConstUnorderedSpectrumView<T> zero_phase,
+                                     UnorderedSpectrumView<T> out) const noexcept {
+  if (!impl_) {
+    return Status::kNullPointer;
+  }
+  if (impl_->kind != TransformKind::kReal) {
+    return Status::kInvalidArgument;
+  }
+  if (x.data == nullptr || zero_phase.data == nullptr || out.data == nullptr) {
+    return Status::kNullPointer;
+  }
+  const SpectrumLayoutTag expected = spectrum_layout();
+  if (!x.is_valid_for(expected) || !zero_phase.is_valid_for(expected) ||
+      !out.is_valid_for(expected)) {
+    return Status::kIncompatibleSpectrum;
+  }
+  impl_->kernels.zconvolve_zp(x.data, zero_phase.data, out.data, impl_->scratch_count);
   return Status::kOk;
 }
 

@@ -134,6 +134,24 @@ class Plan {
                                          UnorderedSpectrumView<T> out,
                                          T scale) const noexcept;
 
+  // Zero-phase filtering, for real plans (kInvalidArgument otherwise): a
+  // linear-phase filter centred at t = 0, its left-hand taps wrapped to the end
+  // of the block, has a real spectrum.
+  //
+  // zconvert_zero_phase keeps the real parts of such a filter's unordered
+  // spectrum, scaled by scale / N, and zeroes the imaginary ones; the Nyquist
+  // value, which shares a lane with them, is kept. The result is only meaningful
+  // to zconvolve_zero_phase. input may be output.
+  [[nodiscard]] Status zconvert_zero_phase(ConstUnorderedSpectrumView<T> input,
+                                           UnorderedSpectrumView<T> output,
+                                           T scale) const noexcept;
+
+  // out = x * zero_phase. With scale == 1 in the conversion, forward, this and
+  // backward give the circular convolution at unit gain. All may be the same.
+  [[nodiscard]] Status zconvolve_zero_phase(ConstUnorderedSpectrumView<T> x,
+                                            ConstUnorderedSpectrumView<T> zero_phase,
+                                            UnorderedSpectrumView<T> out) const noexcept;
+
  private:
   std::unique_ptr<Impl> impl_;
 };

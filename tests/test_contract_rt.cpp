@@ -296,6 +296,12 @@ bool test_zero_heap_allocations() {
                                   plan_r.bind_spectrum(static_cast<const T*>(u1.data())),
                                   plan_r.bind_spectrum(uacc.data()), T{0.5}) ==
           hwymypffft::Status::kOk &&
+      plan_r.zconvert_zero_phase(plan_r.bind_spectrum(static_cast<const T*>(u1.data())),
+                                 plan_r.bind_spectrum(uacc.data()), T{1}) ==
+          hwymypffft::Status::kOk &&
+      plan_r.zconvolve_zero_phase(plan_r.bind_spectrum(static_cast<const T*>(u1.data())),
+                                  plan_r.bind_spectrum(static_cast<const T*>(uacc.data())),
+                                  plan_r.bind_spectrum(u1.data())) == hwymypffft::Status::kOk &&
       plan_c.transform_ordered(in.data(), out.data(), nullptr, hwymypffft::Direction::kForward) ==
           hwymypffft::Status::kOk &&
       plan_c.transform_unordered(in.data(), plan_c.bind_spectrum(u2.data()), nullptr,

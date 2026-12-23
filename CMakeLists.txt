@@ -221,6 +221,16 @@ if(HWYMYPFFFT_BUILD_TESTS)
   add_test(NAME hwymypffft_widths COMMAND hwymypffft_widths)
 
   find_package(Threads REQUIRED)
+  add_executable(hwymypffft_zero_phase
+    tests/test_zero_phase.cpp
+  )
+  target_link_libraries(hwymypffft_zero_phase
+    PRIVATE
+      HwyMyPFFFT::hwymypffft
+  )
+  hwymypffft_apply_compile_options(hwymypffft_zero_phase)
+  add_test(NAME hwymypffft_zero_phase COMMAND hwymypffft_zero_phase)
+
   add_executable(hwymypffft_threads
     tests/test_threads.cpp
   )
