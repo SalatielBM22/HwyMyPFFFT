@@ -279,6 +279,26 @@ HWY_INLINE void Transpose8x8([[maybe_unused]] D d,
 #endif
 }
 
+// dst_row(c)[j] = src_row(j)[c] for j, c in [0, w), w a multiple of 8: the
+// strided copies of the wide finalize, done as 8x8 transposes of half rows.
+template <class D, class Src, class Dst, typename T = hn::TFromD<D>>
+HWY_INLINE void TransposeByOctets(D, std::size_t w, Src src_row, Dst dst_row) noexcept {
+  const hn::CappedTag<T, 8> dh;
+  for (std::size_t jq = 0; jq < w; jq += 8u) {
+    for (std::size_t cq = 0; cq < w; cq += 8u) {
+      auto r0 = hn::LoadU(dh, src_row(jq + 0u) + cq), r1 = hn::LoadU(dh, src_row(jq + 1u) + cq);
+      auto r2 = hn::LoadU(dh, src_row(jq + 2u) + cq), r3 = hn::LoadU(dh, src_row(jq + 3u) + cq);
+      auto r4 = hn::LoadU(dh, src_row(jq + 4u) + cq), r5 = hn::LoadU(dh, src_row(jq + 5u) + cq);
+      auto r6 = hn::LoadU(dh, src_row(jq + 6u) + cq), r7 = hn::LoadU(dh, src_row(jq + 7u) + cq);
+      Transpose8x8(dh, r0, r1, r2, r3, r4, r5, r6, r7);
+      hn::StoreU(r0, dh, dst_row(cq + 0u) + jq); hn::StoreU(r1, dh, dst_row(cq + 1u) + jq);
+      hn::StoreU(r2, dh, dst_row(cq + 2u) + jq); hn::StoreU(r3, dh, dst_row(cq + 3u) + jq);
+      hn::StoreU(r4, dh, dst_row(cq + 4u) + jq); hn::StoreU(r5, dh, dst_row(cq + 5u) + jq);
+      hn::StoreU(r6, dh, dst_row(cq + 6u) + jq); hn::StoreU(r7, dh, dst_row(cq + 7u) + jq);
+    }
+  }
+}
+
 }  // namespace HWY_NAMESPACE
 }  // namespace hwymypffft
 HWY_AFTER_NAMESPACE();

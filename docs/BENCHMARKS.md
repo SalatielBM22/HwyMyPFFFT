@@ -53,7 +53,7 @@ python3 scripts/plot_bench.py    # needs matplotlib
 
 ![double: each operation, every CPU on its dispatch target](bench/double.png)
 
-**Dispatch picks a slow target on the Xeon 8370C.** It selects `AVX3_DL`, which on that machine takes more time than this library's own `AVX2` target in 44 of 64 cells (over 5% more), 1.37 times as long on geometric mean. The worst cell, `float` complex unordered at `N = 256`, takes 804 ns on `AVX3_DL`, 179 ns on `AVX2` and 344 ns on `SSE2`. On the Xeon 6975P-C, `AVX3_SPR` is ahead of `AVX2` on geometric mean (0.94 times as long). The extra time is in the `float` finalize and preprocess step: its 16-lane path transposes with a scalar loop that Clang turns into gather and scatter instructions, and runs a generic 16-point DFT.
+**Dispatch picks a slow target on the Xeon 8370C.** It selects `AVX3_DL`, which on that machine takes more time than this library's own `AVX2` target in 44 of 64 cells (over 5% more), 1.37 times as long on geometric mean. The worst cell, `float` complex unordered at `N = 256`, takes 804 ns on `AVX3_DL`, 179 ns on `AVX2` and 344 ns on `SSE2`. On the Xeon 6975P-C, `AVX3_SPR` is ahead of `AVX2` on geometric mean (0.94 times as long). In the code measured here, the extra time was in the `float` finalize and preprocess step: its 16-lane path transposed with a scalar loop that Clang turned into gather and scatter instructions, and ran a generic 16-point DFT. Both have since been replaced; the Xeon 8370C has not been measured again, and the tables below predate the change.
 
 ## Snapshot: 2026-12-22
 

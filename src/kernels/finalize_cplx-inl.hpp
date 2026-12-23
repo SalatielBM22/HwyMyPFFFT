@@ -78,49 +78,57 @@ HWY_INLINE void Dft8InReg(D d,
   }
 }
 
-// Generic VLA-safe size-W radix-2 Cooley-Tukey DFT across W rows of W-lane vectors
-// stored in `tr[row*W ..]` and `ti[row*W ..]` (pre-allocated aligned tile_scratch).
-// Uses precomputed `w_twiddles` (2*W pairs of cos/sin at 2*pi*m/(2*W)) so zero
-// trigonometric calls occur during transform execution.
+template <class D, class V, typename T = hn::TFromD<D>>
+HWY_INLINE void Butterfly16(D d, T* HWY_RESTRICT tr, T* HWY_RESTRICT ti, std::size_t k,
+                            V er, V ei, V or_, V oi,
+                            const double* HWY_RESTRICT w_twiddles, int fsign) noexcept {
+  const T c_val = static_cast<T>(w_twiddles[4u * k + 0u]);
+  const T s_val = static_cast<T>(w_twiddles[4u * k + 1u]);
+  ComplexMul(d, or_, oi, hn::Set(d, c_val), hn::Set(d, (fsign < 0) ? -s_val : s_val), or_, oi);
+  VStore(hn::Add(er, or_), d, tr, k);      VStore(hn::Add(ei, oi), d, ti, k);
+  VStore(hn::Sub(er, or_), d, tr, k + 8u); VStore(hn::Sub(ei, oi), d, ti, k + 8u);
+}
+
+// DFT of the 16 rows held in `tr[row*16 ..]` / `ti[row*16 ..]`, lane by lane:
+// two in-register DFT-8s (even and odd rows) and one radix-2 step. Only `float`
+// on 16-lane targets gets here; narrower widths have their own paths.
+// `w_twiddles` holds cos/sin at 2*pi*m/32, so W16^k sits at pair 2*k.
 template <int kFsign, class D, typename T = hn::TFromD<D>>
 HWY_INLINE void DftWideInTile(D d,
                               T* HWY_RESTRICT tr,
                               T* HWY_RESTRICT ti,
                               const double* HWY_RESTRICT w_twiddles) noexcept {
-  const std::size_t w = hn::Lanes(d);
-  const std::size_t period = 2u * w;
-  for (std::size_t i = 1u, j = 0u; i < w; ++i) {
-    std::size_t bit = w >> 1u;
-    for (; (j & bit) != 0u; bit >>= 1u) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      const auto ri = VLoad(d, tr, i), rj = VLoad(d, tr, j);
-      const auto ii = VLoad(d, ti, i), ij = VLoad(d, ti, j);
-      VStore(rj, d, tr, i); VStore(ri, d, tr, j);
-      VStore(ij, d, ti, i); VStore(ii, d, ti, j);
-    }
-  }
-  for (std::size_t len = 2u; len <= w; len <<= 1u) {
-    const std::size_t half = len >> 1u;
-    const std::size_t step = period / len;
-    for (std::size_t start = 0u; start < w; start += len) {
-      for (std::size_t k = 0u; k < half; ++k) {
-        const std::size_t idx = k * step;
-        const T c_val = static_cast<T>(w_twiddles[2u * idx + 0u]);
-        const T s_val = static_cast<T>(w_twiddles[2u * idx + 1u]);
-        const auto vc = hn::Set(d, c_val);
-        const auto vs = hn::Set(d, (kFsign < 0) ? -s_val : s_val);
-        const auto ur = VLoad(d, tr, start + k);
-        const auto ui = VLoad(d, ti, start + k);
-        auto vr = VLoad(d, tr, start + k + half);
-        auto vi = VLoad(d, ti, start + k + half);
-        ComplexMul(d, vr, vi, vc, vs, vr, vi);
-        VStore(hn::Add(ur, vr), d, tr, start + k);
-        VStore(hn::Add(ui, vi), d, ti, start + k);
-        VStore(hn::Sub(ur, vr), d, tr, start + k + half);
-        VStore(hn::Sub(ui, vi), d, ti, start + k + half);
-      }
-    }
+  if constexpr (hn::MaxLanes(D{}) >= 16u) {
+    static_assert(hn::MaxLanes(D{}) <= 16u, "DftWideInTile is written for 16 lanes");
+    HWY_DASSERT(hn::Lanes(d) == 16u);
+    auto e0r = VLoad(d, tr, 0u), e0i = VLoad(d, ti, 0u);
+    auto o0r = VLoad(d, tr, 1u), o0i = VLoad(d, ti, 1u);
+    auto e1r = VLoad(d, tr, 2u), e1i = VLoad(d, ti, 2u);
+    auto o1r = VLoad(d, tr, 3u), o1i = VLoad(d, ti, 3u);
+    auto e2r = VLoad(d, tr, 4u), e2i = VLoad(d, ti, 4u);
+    auto o2r = VLoad(d, tr, 5u), o2i = VLoad(d, ti, 5u);
+    auto e3r = VLoad(d, tr, 6u), e3i = VLoad(d, ti, 6u);
+    auto o3r = VLoad(d, tr, 7u), o3i = VLoad(d, ti, 7u);
+    auto e4r = VLoad(d, tr, 8u), e4i = VLoad(d, ti, 8u);
+    auto o4r = VLoad(d, tr, 9u), o4i = VLoad(d, ti, 9u);
+    auto e5r = VLoad(d, tr, 10u), e5i = VLoad(d, ti, 10u);
+    auto o5r = VLoad(d, tr, 11u), o5i = VLoad(d, ti, 11u);
+    auto e6r = VLoad(d, tr, 12u), e6i = VLoad(d, ti, 12u);
+    auto o6r = VLoad(d, tr, 13u), o6i = VLoad(d, ti, 13u);
+    auto e7r = VLoad(d, tr, 14u), e7i = VLoad(d, ti, 14u);
+    auto o7r = VLoad(d, tr, 15u), o7i = VLoad(d, ti, 15u);
+    Dft8InReg<kFsign>(d, e0r, e0i, e1r, e1i, e2r, e2i, e3r, e3i, e4r, e4i, e5r, e5i, e6r, e6i, e7r, e7i);
+    Dft8InReg<kFsign>(d, o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i, o4r, o4i, o5r, o5i, o6r, o6i, o7r, o7i);
+    VStore(hn::Add(e0r, o0r), d, tr, 0u); VStore(hn::Add(e0i, o0i), d, ti, 0u);
+    VStore(hn::Sub(e0r, o0r), d, tr, 8u); VStore(hn::Sub(e0i, o0i), d, ti, 8u);
+    Butterfly16(d, tr, ti, 1u, e1r, e1i, o1r, o1i, w_twiddles, kFsign);
+    Butterfly16(d, tr, ti, 2u, e2r, e2i, o2r, o2i, w_twiddles, kFsign);
+    Butterfly16(d, tr, ti, 3u, e3r, e3i, o3r, o3i, w_twiddles, kFsign);
+    Butterfly16(d, tr, ti, 5u, e5r, e5i, o5r, o5i, w_twiddles, kFsign);
+    Butterfly16(d, tr, ti, 6u, e6r, e6i, o6r, o6i, w_twiddles, kFsign);
+    Butterfly16(d, tr, ti, 7u, e7r, e7i, o7r, o7i, w_twiddles, kFsign);
+    VStore(SubFsign<kFsign>(e4r, o4i), d, tr, 4u);  VStore(AddFsign<kFsign>(e4i, o4r), d, ti, 4u);
+    VStore(AddFsign<kFsign>(e4r, o4i), d, tr, 12u); VStore(SubFsign<kFsign>(e4i, o4r), d, ti, 12u);
   }
 }
 
@@ -226,14 +234,10 @@ HWY_NOINLINE void CplxFinalize(D d,
   T* ti = tile_scratch + w * w;
   for (std::size_t b = 0; b < dk; ++b) {
     const std::size_t base = 2u * w * b, eb = 2u * (w - 1u) * b;
-    for (std::size_t j = 0; j < w; ++j) {
-      const T* src_r = in + (base + 2u * j) * w;
-      const T* src_i = in + (base + 2u * j + 1u) * w;
-      for (std::size_t c = 0; c < w; ++c) {
-        tr[c * w + j] = src_r[c];
-        ti[c * w + j] = src_i[c];
-      }
-    }
+    TransposeByOctets(d, w, [&](std::size_t j) { return in + (base + 2u * j) * w; },
+                      [&](std::size_t c) { return tr + c * w; });
+    TransposeByOctets(d, w, [&](std::size_t j) { return in + (base + 2u * j + 1u) * w; },
+                      [&](std::size_t c) { return ti + c * w; });
     for (std::size_t c = 1u; c < w; ++c) {
       auto rc = VLoad(d, tr, c), ic = VLoad(d, ti, c);
       ComplexMul(d, rc, ic, VLoad(d, e, eb + 2u * (c - 1u)),
@@ -361,14 +365,10 @@ HWY_NOINLINE void CplxPreprocess(D d,
                      VLoad(d, e, eb + 2u * (c - 1u) + 1u), rc, ic);
       VStore(rc, d, tr, c); VStore(ic, d, ti, c);
     }
-    for (std::size_t j = 0; j < w; ++j) {
-      T* dst_r = out + (base + 2u * j) * w;
-      T* dst_i = out + (base + 2u * j + 1u) * w;
-      for (std::size_t c = 0; c < w; ++c) {
-        dst_r[c] = tr[c * w + j];
-        dst_i[c] = ti[c * w + j];
-      }
-    }
+    TransposeByOctets(d, w, [&](std::size_t c) { return tr + c * w; },
+                      [&](std::size_t j) { return out + (base + 2u * j) * w; });
+    TransposeByOctets(d, w, [&](std::size_t c) { return ti + c * w; },
+                      [&](std::size_t j) { return out + (base + 2u * j + 1u) * w; });
   }
 }
 
