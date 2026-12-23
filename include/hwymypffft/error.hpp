@@ -35,7 +35,7 @@ enum class Status : std::uint8_t {
     case Status::kNotImplemented:
       return "kernel stage pending port from marton78/pffft";
     case Status::kPlanBusy:
-      return "another thread is using the plan's internal buffer; pass your own scratch";
+      return "another thread is using the plan's internal buffer; pass your own scratch, or reorder into a separate output";
   }
   return "unknown status";
 }

@@ -89,7 +89,8 @@ class Plan {
   //   - With `scratch` == nullptr (or aliasing input/output), and for in-place
   //     reorder, the work area is on the stack when it is at most 16 KiB. Above
   //     that the call borrows the plan's buffer and returns Status::kPlanBusy,
-  //     leaving the output untouched, if another thread holds it.
+  //     leaving the output untouched, if another thread holds it. reorder takes
+  //     no scratch: with a separate output it never touches shared memory.
   //   - zconvolve_* is stateless (concurrent calls need distinct outputs).
   // Creating, moving or destroying a plan still needs exclusive access.
   [[nodiscard]] Status transform_unordered(const T* input,

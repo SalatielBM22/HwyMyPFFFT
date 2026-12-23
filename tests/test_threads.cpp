@@ -62,7 +62,8 @@ Status run(const Plan<T>& plan, Op op, const std::vector<T>& in, std::vector<T>&
   return Status::kNotImplemented;
 }
 
-// `busy_allowed`: the call may refuse (kPlanBusy) but must never return a wrong result.
+// `busy_allowed`: the call may refuse (kPlanBusy), leaving the output untouched,
+// but must never return a wrong result nor leave the plan busy afterwards.
 template <typename T>
 bool shared_plan_case(TransformKind kind, std::size_t n, Op op, bool own_scratch,
                       bool busy_allowed) {
@@ -86,10 +87,27 @@ bool shared_plan_case(TransformKind kind, std::size_t n, Op op, bool own_scratch
       if (turn == seed - 1 && run(plan, op, in, expected, work) != Status::kOk) ++failed;
     }
     sync.arrive_and_wait();
+    const std::vector<T> untouched(count, static_cast<T>(-12345));
     for (std::size_t it = 0; it < iterations; ++it) {
+      // In place, the output holds the input, so only the other ops can be marked.
+      if (op != Op::kReorderInPlace) out = untouched;
       const Status st = run(plan, op, in, out, work);
-      if (st == Status::kPlanBusy && busy_allowed) continue;
+      if (st == Status::kPlanBusy && busy_allowed) {
+        const std::vector<T>& before = op == Op::kReorderInPlace ? in : untouched;
+        if (std::memcmp(out.data(), before.data(), count * sizeof(T)) != 0) ++wrong;
+        continue;
+      }
       if (st != Status::kOk) {
+        ++failed;
+      } else if (std::memcmp(out.data(), expected.data(), count * sizeof(T)) != 0) {
+        ++wrong;
+      }
+    }
+    // Alone again, one thread at a time: nobody may find the plan still busy.
+    for (int turn = 0; turn < kThreads; ++turn) {
+      sync.arrive_and_wait();
+      if (turn != seed - 1) continue;
+      if (run(plan, op, in, out, work) != Status::kOk) {
         ++failed;
       } else if (std::memcmp(out.data(), expected.data(), count * sizeof(T)) != 0) {
         ++wrong;
