@@ -17,9 +17,13 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/hwymypffft
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
   FILES_MATCHING PATTERN "${HWYMYPFFFT_HEADER_PATTERN}"
 )
-# BSD 3-Clause asks binary redistributions to carry the notices.
+# BSD 3-Clause asks binary redistributions to carry the notices, ours and those
+# of the Highway installed with the library.
 install(FILES ${PROJECT_SOURCE_DIR}/LICENSE
   DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/HwyMyPFFFT
+)
+install(FILES ${highway_SOURCE_DIR}/LICENSE
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/hwy
 )
 
 install(EXPORT HwyMyPFFFTTargets

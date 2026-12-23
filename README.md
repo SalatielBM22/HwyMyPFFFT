@@ -105,7 +105,7 @@ cmake --build build -j
 cmake --install build --prefix /opt/hwymypffft
 ```
 
-This installs the library, its headers, the license and the Highway it was built against. A project then uses `find_package(HwyMyPFFFT CONFIG REQUIRED)`, links `HwyMyPFFFT::hwymypffft` and is configured with `-DCMAKE_PREFIX_PATH=/opt/hwymypffft`. [`tests/install_consumer`](tests/install_consumer) is a complete example.
+This installs the library, its headers, the license and the Highway it was built against. The CMake package can be moved; Highway's `libhwy.pc` records the `CMAKE_INSTALL_PREFIX` given at configure time, so set it there if you use pkg-config. A project then uses `find_package(HwyMyPFFFT CONFIG REQUIRED)`, links `HwyMyPFFFT::hwymypffft` and is configured with `-DCMAKE_PREFIX_PATH=/opt/hwymypffft`. [`tests/install_consumer`](tests/install_consumer) is a complete example.
 
 ## Using it
 

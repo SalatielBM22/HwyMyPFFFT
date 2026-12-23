@@ -118,13 +118,14 @@ static double sample(int i) {
 #define DEFINE_BEHAVIOUR_TEST(T, SFX, TOL)                                                   \
   static int close_##SFX(const T* a, const T* b, int count) {                                \
     for (int i = 0; i < count; ++i) {                                                        \
-      if (fabs((double)a[i] - (double)b[i]) > (TOL)) return 0;                               \
+      if (!(fabs((double)a[i] - (double)b[i]) <= (TOL))) return 0; /* NaN fails too */       \
     }                                                                                        \
     return 1;                                                                                \
   }                                                                                          \
                                                                                              \
   static void behaviour_##SFX(hwymypffft_transform_kind kind) {                              \
     static T in[2 * N], unordered[2 * N], ordered[2 * N], work[2 * N], out[2 * N];            \
+    static T in_b[2 * N], unordered_b[2 * N];                                                \
     const int count = kind == HWYMYPFFFT_REAL ? N : 2 * N;                                   \
     hwymypffft_plan_##SFX* p = hwymypffft_new_plan_##SFX(N, kind);                           \
     expect(p != NULL, 1, #SFX " plan creation");                                             \
@@ -149,14 +150,19 @@ static double sample(int i) {
            #SFX " reorder in place");                                                        \
     expect(close_##SFX(work, ordered, count), 1, #SFX " in place matches out of place");     \
                                                                                              \
-    /* no_accu overwrites: accumulating into zeros must give the same numbers. */            \
+    /* no_accu overwrites: accumulating into zeros must give the same numbers. Two           \
+     * different spectra, so that a swapped or repeated operand shows. */                    \
+    for (int i = 0; i < count; ++i) in_b[i] = (T)sample(count - 1 - i);                      \
+    expect(hwymypffft_transform_unordered_##SFX(p, in_b, unordered_b, NULL,                  \
+                                                HWYMYPFFFT_FORWARD),                         \
+           OK, #SFX " second spectrum");                                                     \
     for (int i = 0; i < count; ++i) {                                                        \
       work[i] = (T)0;                                                                        \
       out[i] = (T)SENTINEL;                                                                  \
     }                                                                                        \
-    expect(hwymypffft_zconvolve_accumulate_##SFX(p, unordered, unordered, work, (T)0.5), OK, \
-           #SFX " zconvolve_accumulate");                                                    \
-    expect(hwymypffft_zconvolve_no_accu_##SFX(p, unordered, unordered, out, (T)0.5), OK,     \
+    expect(hwymypffft_zconvolve_accumulate_##SFX(p, unordered, unordered_b, work, (T)0.5),   \
+           OK, #SFX " zconvolve_accumulate");                                                \
+    expect(hwymypffft_zconvolve_no_accu_##SFX(p, unordered, unordered_b, out, (T)0.5), OK,   \
            #SFX " zconvolve_no_accu");                                                       \
     expect(close_##SFX(out, work, count), 1, #SFX " no_accu replaces the output");           \
     hwymypffft_destroy_plan_##SFX(p);                                                        \

@@ -26,7 +26,8 @@ extern "C" {
  * direction. Nothing is written on an error. A null plan is reported before the
  * direction, and the direction before a null buffer.
  *
- * Threads may share a plan. Pass your own `scratch` to rule out result 8.
+ * Threads may share a plan. Pass your own `scratch` to rule out result 8;
+ * reorder takes none, so give it an output other than its input for that.
  */
 
 typedef struct hwymypffft_plan_f32 hwymypffft_plan_f32;
@@ -57,13 +58,17 @@ int hwymypffft_transform_ordered_f32(const hwymypffft_plan_f32* plan,
                                        float* output,
                                        float* scratch,
                                        hwymypffft_direction dir);
-/* out += scale * dft_a * dft_b, all three in the unordered layout. */
+/*
+ * out += scale * dft_a * dft_b, all three in the unordered layout. out may be
+ * dft_a or dft_b (same pointer); partial overlap is not supported.
+ */
 int hwymypffft_zconvolve_accumulate_f32(const hwymypffft_plan_f32* plan,
                                           const float* dft_a,
                                           const float* dft_b,
                                           float* out,
                                           float scale);
-/* out = scale * dft_a * dft_b: overwrites out instead of adding to it. */
+/* out = scale * dft_a * dft_b: overwrites out instead of adding to it. Same
+ * overlap rule. */
 int hwymypffft_zconvolve_no_accu_f32(const hwymypffft_plan_f32* plan,
                                        const float* dft_a,
                                        const float* dft_b,

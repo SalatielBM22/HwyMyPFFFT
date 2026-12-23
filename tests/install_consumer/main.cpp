@@ -18,8 +18,12 @@ int main() {
   }
   std::vector<float> in(n), spectrum(n), out(n);
   for (std::size_t i = 0; i < n; ++i) in[i] = static_cast<float>(i % 7) - 3.0f;
-  plan.transform_ordered(in.data(), spectrum.data(), nullptr, hwymypffft::Direction::kForward);
-  plan.transform_ordered(spectrum.data(), out.data(), nullptr, hwymypffft::Direction::kBackward);
+  if (plan.transform_ordered(in.data(), spectrum.data(), nullptr,
+                             hwymypffft::Direction::kForward) != hwymypffft::Status::kOk ||
+      plan.transform_ordered(spectrum.data(), out.data(), nullptr,
+                             hwymypffft::Direction::kBackward) != hwymypffft::Status::kOk) {
+    return 3;
+  }
   for (std::size_t i = 0; i < n; ++i) {
     if (std::fabs(out[i] / static_cast<float>(n) - in[i]) > 1e-4f) return 2;
   }
