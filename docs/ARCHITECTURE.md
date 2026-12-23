@@ -1,0 +1,65 @@
+# Architecture
+
+A direct port of [`marton78/pffft`](https://github.com/marton78/pffft) at commit `4d219e1fa29609b74b6026aa41b902b91d67db1c`, with Google Highway 1.4.0 as the only SIMD backend. There are no intrinsics outside Highway.
+
+## Layout
+
+| Here | What it does | Upstream |
+| :--- | :--- | :--- |
+| `include/hwymypffft/{plan,spectrum,error,hwymypffft}.hpp`, `c_api.h` | Public C++20 API and C wrapper | `include/pffft/` |
+| `src/plan_setup.hpp` | Factorization, twiddle tables, pass geometry | `src/pffft_common.c` |
+| `src/kernels/simd_ops-inl.hpp` | Complex arithmetic, loads and stores, transposes | `src/simd/` |
+| `src/kernels/radices_cplx-inl.hpp` | Complex passes: radix 2, 3, 4, 5, 6, 8 | `passf*` / `passb*` |
+| `src/kernels/radices_real*-inl.hpp` | Real passes, forward and backward | `radf*` / `radb*` |
+| `src/kernels/finalize*-inl.hpp` | Final combine and initial split across lanes | finalize / preprocess |
+| `src/kernels/reorder-inl.hpp` | Ordered and unordered layouts | `pffft_zreorder` |
+| `src/kernels/convolve-inl.hpp` | Spectral multiply, with the real DC/Nyquist fix-up | `zconvolve_*` |
+| `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp` | Per-target entry points, dispatch, `Plan<T>` | `pffft_dispatch.*`, `src/variants/` |
+
+## Width and dispatch
+
+Highway compiles the kernels once per target (`foreach_target.h`) and picks one at run time (`HWY_EXPORT` / `HWY_DYNAMIC_DISPATCH`). `-DHWYMYPFFFT_STATIC_DISPATCH=ON` compiles a single target instead.
+
+A plan cannot always use the target's full width: the decomposition over `W` lanes needs `N` to be a multiple of `2·W²` (real) or `W²` (complex). `src/width_policy.hpp` picks the widest width that fits:
+
+1. the target's own width;
+2. eight lanes, on targets wider than eight;
+3. four lanes.
+
+Targets of four lanes or fewer always run at their own width. So on AVX-512 `float` (16 lanes), a real transform runs 16 wide if `N` is a multiple of 512, eight wide if a multiple of 128, and four wide otherwise. Vectors are capped at 512 bits.
+
+On ARM64 the `SVE2_128`, `SVE2` and `SVE` targets are not built by default: on 128-bit SVE2 cores they were slower than NEON ([measurement](benchmarks/snapshots/2026-12-23/README.md)). `SVE_256` is not left out, but Highway 1.4.0 builds it only with GCC or Clang 22 and later, and it has not been run on such a CPU. `src/target_policy.hpp` lists the builds this does not apply to.
+
+## Vector-length rules
+
+- `InterleaveLower` and `InterleaveUpper` work inside each 128-bit block, not across the whole vector. AoS↔SoA uses `LoadInterleaved2` / `StoreInterleaved2`; transposes add explicit block permutations.
+- On SVE and RVV, `Lanes(d)` is a run-time value, so no stack array is sized with it. The 16-lane finalize path uses a tile of fixed size.
+
+## Memory
+
+- `Plan<T>::try_create` does every allocation and returns a `Status`; it never throws. Transform, reorder and convolution calls allocate nothing.
+- Twiddle factors are computed in `double` when the plan is created, using 64-bit quadrant and octant reduction with exact anchors at 0, ±1 and ±1/√2. No `cos` or `sin` runs in a transform.
+- Caller buffers are read and written with unaligned loads and stores. The plan's own buffers are aligned. Its internal work area, which exists above 16 KiB, starts 256 bytes past that alignment to reduce 4K aliasing with page-aligned caller buffers.
+- On ARM64, radix-4 passes over 32 KiB or more store whole cache lines.
+- `-ffast-math` is never enabled.
+
+## Threads
+
+Creating, moving or destroying a plan needs exclusive access; everything else may run on a shared plan.
+
+| Call | Shared memory it touches |
+| :--- | :--- |
+| transform with a caller `scratch` | none |
+| transform with `nullptr` scratch, or in-place `reorder` | none up to 16 KiB (stack); above that the plan's buffer, one caller at a time, others get `kPlanBusy` |
+| `reorder` into a separate output | none |
+| `zconvolve_*` | none; concurrent calls need their own outputs |
+
+## Known performance gaps
+
+Measured against upstream on hosted runners ([results](benchmarks/README.md), [five-CPU snapshot](benchmarks/snapshots/2026-12-23/README.md)):
+
+- Large `N` on the Intel Xeon measured: upstream splits big arrays into cache-sized blocks and this port does not.
+- Convolution at `N = 64`.
+- `float` on the SSE targets, and `double` where the Highway vector is narrower than upstream's.
+
+[`JuliaMath/FFTL.jl`](https://github.com/JuliaMath/FFTL.jl) was studied for ideas; no code or technique from it is in this library. Two remain untried: radix-8 in the middle passes on ARM, and `FCMLA`, which needs another data layout.

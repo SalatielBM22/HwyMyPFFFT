@@ -30,7 +30,14 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build clang llvm
+          sudo apt-get install -y --no-install-recommends ninja-build clang llvm \
+            python3-mpmath python3-matplotlib
+
+      - name: Check copyright headers
+        run: python3 scripts/check_headers.py
+
+      - name: Check the benchmark tables match the committed data
+        run: python3 scripts/sync_bench_docs.py --check
 
       - name: Log host CPU and toolchain
         run: |
@@ -51,8 +58,11 @@ jobs:
       - name: Run CTest
         run: ctest --test-dir build-rel --output-on-failure --verbose
 
-      - name: Test the audit script
+      - name: Test the scripts
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+      - name: Compare against the 169-bit reference DFT
+        run: python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity
 
       - name: Build the README quick start (C++ and C projects)
         run: python3 scripts/check_quickstart.py --highway build-rel/_deps/highway-src
@@ -65,6 +75,72 @@ jobs:
             --namespace "hwymypffft::N_AVX2::" \
             --arch x86_64 \
             --budget scripts/spill_budget.json
+
+  release-arm64:
+    name: Release Dynamic (ARM64 + NEON asm audit)
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build clang llvm python3-mpmath
+
+      - name: Log host CPU and toolchain
+        run: |
+          lscpu
+          clang++ --version
+          llvm-objdump --version
+
+      - name: Configure (Release, Dynamic Dispatch)
+        run: cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build-rel -j
+
+      - name: Run CTest
+        run: ctest --test-dir build-rel --output-on-failure
+
+      - name: Compare against the 169-bit reference DFT
+        run: python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity
+
+      - name: Audit NEON hot-loop assembly
+        run: |
+          for target in N_NEON N_NEON_WITHOUT_AES N_NEON_BF16; do
+            echo "== $target"
+            python3 scripts/audit_asm.py \
+              --archive build-rel/libhwymypffft.a \
+              --compile-commands build-rel/compile_commands.json \
+              --namespace "hwymypffft::${target}::" \
+              --arch aarch64 \
+              --budget scripts/spill_budget.json
+          done
+
+  release-gcc:
+    name: Release Dynamic (x86-64, GCC)
+    runs-on: ubuntu-26.04
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build g++
+
+      - name: Configure (Release, Dynamic Dispatch)
+        run: cmake -S . -B build-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build-gcc -j
+
+      - name: Run CTest
+        run: ctest --test-dir build-gcc --output-on-failure
 
   release-static:
     name: Release Static (HWY_COMPILE_ONLY_STATIC)

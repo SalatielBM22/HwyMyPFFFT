@@ -1,9 +1,13 @@
 """Tests for the per-target benchmark: report rendering and, when BENCH_BIN
 names a built hwymypffft_bench, its target selection (CTest sets it)."""
 
+import contextlib
 import csv
+import io
+import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -47,6 +51,54 @@ class Report(unittest.TestCase):
         self.assertIn("| 64 | 1.00 | - |", text)
 
 
+FAKE_BENCH = """
+import sys
+a = sys.argv[1:]
+if "--list-targets" in a:
+    print("GOOD BAD EARLY")
+    sys.exit(0)
+target = a[a.index("--target") + 1]
+if target == "EARLY":
+    sys.exit(1)
+with open(a[a.index("--csv") + 1], "w") as out:
+    out.write("dtype,kind,op,n,target,lanes,speedup,aa_drift_pct,ref_variant\\n")
+    out.write(f"f32,real,ordered_fwd,64,{target},4,1.0,0.1,SSE1\\n")
+sys.exit(target == "BAD")
+"""
+
+
+@unittest.skipIf(os.name == "nt", "the fake benchmark is a shebang script")
+class FailingTargets(unittest.TestCase):
+    def fake(self, folder: Path, name: str, body: str) -> str:
+        path = folder / name
+        path.write_text(f"#!{sys.executable}\n{body}")
+        path.chmod(0o755)
+        return str(path)
+
+    def run_fake(self, tmp: Path, *extra):
+        binary = self.fake(tmp, "bench", FAKE_BENCH)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return bench_isa.main(["--bench-bin", binary, "--out-dir", str(tmp / "out"), *extra])
+
+    def test_only_targets_that_passed_reach_the_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.mkdir()
+            (out / "EARLY.csv").write_text("dtype,target\nf32,EARLY\n")  # an earlier run
+            self.assertEqual(self.run_fake(Path(tmp)), 1)
+            with (out / "results.csv").open(newline="") as handle:
+                timed = {r["target"] for r in csv.DictReader(handle)}
+            summary = (out / "summary.md").read_text()
+        self.assertEqual(timed, {"GOOD"})
+        self.assertIn("**FAILED:** BAD, EARLY", summary)
+
+    def test_a_default_build_without_targets_stops_before_timing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = self.fake(Path(tmp), "empty", "")
+            self.assertEqual(self.run_fake(Path(tmp), "--default-bench-bin", empty), 1)
+            self.assertFalse((Path(tmp) / "out" / "GOOD.csv").exists())
+
+
 @unittest.skipUnless(BENCH_BIN, "BENCH_BIN not set")
 class BenchBinary(unittest.TestCase):
     def run_bench(self, *args):
@@ -70,6 +122,26 @@ class BenchBinary(unittest.TestCase):
                 self.assertEqual({r["target"] for r in rows}, {target})
                 self.assertEqual({r["n"] for r in rows}, {"128", "16384"})
                 self.assertTrue(all(r["ref_variant"] for r in rows))
+
+    def test_a_run_leaves_results_summary_and_manifest_together(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with contextlib.redirect_stdout(io.StringIO()):
+                status = bench_isa.main(["--bench-bin", BENCH_BIN, "--out-dir", tmp,
+                                         "--label", "x", "--sizes", "128", "--rounds", "3",
+                                         "--rt-samples", "10"])
+            self.assertEqual(status, 0)
+            made = sorted(p.name for p in Path(tmp).iterdir())
+            meta = json.loads((Path(tmp) / "manifest.json").read_text())
+        self.assertLessEqual({"results.csv", "summary.md", "manifest.json"}, set(made))
+        self.assertEqual((meta["label"], meta["sizes"], meta["rounds"]), ("x", [128], 3))
+        self.assertEqual(meta["dispatch_target"], meta["targets"][0])
+
+    # The manifest takes the first listed target for the one dispatch picks.
+    def test_the_first_listed_target_is_the_one_dispatch_picks(self):
+        first = self.run_bench("--list-targets").stdout.split()[0]
+        run = self.run_bench("--sizes", "128", "--rounds", "3", "--rt-samples", "10")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(f"target={first} |", run.stdout)
 
     def test_unknown_target_is_refused(self):
         run = self.run_bench("--target", "NOT_A_TARGET", "--sizes", "128")

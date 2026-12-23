@@ -20,7 +20,7 @@ It also fails on `-ffast-math`, `-Ofast` or `-funsafe-math-optimizations` in pro
 - Counts depend on compiler version and flags. CI pins the runner image (`ubuntu-26.04`); other toolchains may report different numbers.
 - Raising an entry requires a reason and a measurement in the pull request.
 
-Current x86-64 AVX2 entries, taken from the CI toolchain (Clang 21.1.8). Clang 20 emits one instruction fewer in `RealFinalize` (69 instead of 70) and passes with a `NOTE`:
+Current x86-64 AVX2 entries, taken from the CI toolchain (Clang 21.1.8). Clang 20 emits one instruction fewer in `RealFinalize` (69 instead of 70) and passes with a `NOTE`; Clang 18.1.3 exceeds the budget in ten kernels:
 
 | Kernels | Why |
 | :--- | :--- |
@@ -32,10 +32,10 @@ Moving this traffic into the finalize tile (`tile_scratch`, reached through a po
 ## Blind spots
 
 - A stack address materialized into a general-purpose register and then dereferenced is not recognized.
-- Only the namespace given on the command line is audited. CI audits `N_AVX2`.
+- Only the namespace given on the command line is audited. CI audits `N_AVX2` on x86-64 and `N_NEON`, `N_NEON_WITHOUT_AES` and `N_NEON_BF16` on ARM64.
 - SSE2, SSE4 and AVX-512 builds have stack traffic in a few kernels (Clang 20: `PassCplx8` and `RadB5` on SSE; on AVX-512 the `float` 16-lane `RealFinalize`, `CplxFinalize`, `RealPreprocess` and `CplxPreprocess`, with 30 to 140 vector stack instructions in their loops and frames of 1.4 to 3.8 KB). They are not gated.
 - The AVX-512 spills came in with the register transposes and the dedicated 16-point DFT. They were accepted because the kernels are faster with them (measurements in pull request #6).
-- AArch64 is audited by hand, not in CI.
+- SVE targets are not audited.
 
 ## Tests
 

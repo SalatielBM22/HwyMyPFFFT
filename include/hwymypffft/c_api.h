@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 SalatielBM22 (HwyMyPFFFT)
+ * Licensed under BSD 3-Clause License (see LICENSE). */
 #pragma once
 
 #include <stddef.h>
