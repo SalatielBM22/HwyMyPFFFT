@@ -13,6 +13,7 @@ enum class Status : std::uint8_t {
   kIncompatibleSpectrum = 5,
   kAllocationFailed = 6,
   kNotImplemented = 7,
+  kPlanBusy = 8,
 };
 
 [[nodiscard]] constexpr const char* status_message(Status status) noexcept {
@@ -33,6 +34,8 @@ enum class Status : std::uint8_t {
       return "aligned memory allocation failed";
     case Status::kNotImplemented:
       return "kernel stage pending port from marton78/pffft";
+    case Status::kPlanBusy:
+      return "another thread is using the plan's internal buffer; pass your own scratch";
   }
   return "unknown status";
 }

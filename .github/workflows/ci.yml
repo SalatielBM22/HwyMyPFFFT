@@ -54,6 +54,9 @@ jobs:
       - name: Test the audit script
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
+      - name: Build the README quick start (C++ and C projects)
+        run: python3 scripts/check_quickstart.py --highway build-rel/_deps/highway-src
+
       - name: Audit AVX2 hot-loop assembly (Gate 4)
         run: |
           python3 scripts/audit_asm.py \
@@ -97,6 +100,17 @@ jobs:
           out="$(./build-static/hwymypffft_contract_rt)"
           echo "$out"
           grep -q 'Dispatch target tested: AVX2 ' <<<"$out"
+
+      - name: Build and test the scalar target (HWY_COMPILE_ONLY_SCALAR)
+        run: |
+          cmake -S . -B build-scalar -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-DHWY_COMPILE_ONLY_SCALAR \
+            -DCMAKE_CXX_FLAGS=-DHWY_COMPILE_ONLY_SCALAR
+          cmake --build build-scalar -j
+          ctest --test-dir build-scalar --output-on-failure
+          out="$(./build-scalar/hwymypffft_contract_rt)"
+          grep -q 'Dispatch target tested: SCALAR ' <<<"$out"
 
   asan-ubsan:
     name: ASan + UBSan (RelWithDebInfo)

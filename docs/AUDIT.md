@@ -27,7 +27,7 @@ Current x86-64 AVX2 entries, taken from the CI toolchain (Clang 21.1.8). Clang 2
 | `Cplx/Real` `Finalize/Preprocess`, 8 lanes | 8 complex vectors are 16 live YMM registers before the twiddle multiply and DFT-8, which is the whole AVX2 register file |
 | `PassCplx8` | 16 live inputs plus temporaries; folding the second broadcast constant did not reduce the count |
 
-Moving this traffic from the stack to `tile_scratch` would hide it from the audit without removing it. Do not count that as a fix.
+Moving this traffic into the finalize tile (`tile_scratch`, reached through a pointer) would hide it from the audit without removing it. Do not count that as a fix.
 
 ## Blind spots
 

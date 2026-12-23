@@ -4,19 +4,19 @@ Direct **C++20** port of [`marton78/pffft`](https://github.com/marton78/pffft) (
 
 ## Highlights
 
-- **Single Portable SIMD Codebase:** Replaces `marton78/pffft`'s 286 KB macro-heavy `pffft_priv_impl.h`, C preprocessor precision duplication, and per-ISA intrinsics (`src/simd/*`, `src/variants/*`) with modular C++20 templates (`<= 600 LOC` per file) parameterized by `hn::ScalableTag<T>` and `hn::CappedTag<T, 4>` — zero raw ISA intrinsics outside Google Highway.
+- **Single Portable SIMD Codebase:** Replaces `marton78/pffft`'s 286 KB macro-heavy `pffft_priv_impl.h`, C preprocessor precision duplication, and per-ISA intrinsics (`src/simd/*`, `src/variants/*`) with modular C++20 templates (`<= 600 LOC` per file) parameterized by `hn::CappedTag<T, N>` (native width up to 512 bits, or 128 bits) — zero raw ISA intrinsics outside Google Highway.
 - **Dynamic & Static Dispatch:** Runtime SIMD target selection via `HWY_EXPORT` / `HWY_DYNAMIC_DISPATCH` / `HWY_DYNAMIC_DISPATCH_T` by default, or compile-time static dispatch via `-DHWYMYPFFFT_STATIC_DISPATCH=ON` (`HWY_COMPILE_ONLY_STATIC`).
 - **Unified `float` & `double` Support:** Complete complex and real forward/backward transforms ($N = 2^a 3^b 5^c$, $N \ge 32$), `ordered` ↔ `unordered` AoSoA reorder, and shuffle-free `zconvolve_accumulate` / `zconvolve_no_accu`.
-- **128-Bit Block & VLA Safety:** Uses `hn::LoadInterleaved2`/`StoreInterleaved2`, `hn::Reverse`, and explicit 128-bit-block-aware `Transpose2x2`/`4x4`/`8x8` (`InterleaveLowerBlocks`/`InterleaveUpperBlocks`/`ConcatLowerLower`/`ConcatUpperUpper`) plus pre-allocated L1 tile scratch for VLA targets (`lanes >= 16`) with zero runtime-sized stack arrays.
+- **128-Bit Block & VLA Safety:** Uses `hn::LoadInterleaved2`/`StoreInterleaved2`, `hn::Reverse`, and explicit 128-bit-block-aware `Transpose2x2`/`4x4`/`8x8` (`InterleaveLowerBlocks`/`InterleaveUpperBlocks`/`ConcatLowerLower`/`ConcatUpperUpper`) plus a fixed-size tile on the stack for `lanes >= 16`, with zero runtime-sized stack arrays (vectors are capped at 512 bits).
 - **Automatic Small-$N$ Fallback:** On wide SIMD targets ($W > 4$, e.g., AVX2 `float`, AVX-512, wide SVE), plans where $N \bmod (2W^2) \ne 0$ (real) or $N \bmod W^2 \ne 0$ (complex) automatically route to `hn::CappedTag<T, 4>` (128-bit), preserving 100% coverage of valid PFFFT sizes (`N >= 32`).
-- **Real-Time Safe & Contract-Checked:** Zero heap allocations during execution (`alloc_count == 0`), `-fno-exceptions`-friendly `Status` enum, type-tagged `UnorderedSpectrumView<T>` preventing cross-plan/cross-ISA spectrum mismatch, no alignment assumptions beyond `alignof(T)` on caller buffers (`hn::LoadU`/`StoreU`), and `+256 B` internal scratch cache-line coloring to mitigate 4K-aliasing for arrays $\ge 4\text{ KiB}$. **Thread-safety:** a single `Plan<T>` owns mutable internal scratch (`scratch`/`tile_scratch`) and must not execute `transform_*` or in-place `reorder` concurrently across threads; instantiate one `Plan<T>` per worker thread (while `zconvolve_*` is stateless).
+- **Real-Time Safe & Contract-Checked:** Zero heap allocations during execution (`alloc_count == 0`), `-fno-exceptions`-friendly `Status` enum, type-tagged `UnorderedSpectrumView<T>` preventing cross-plan/cross-ISA spectrum mismatch, no alignment assumptions beyond `alignof(T)` on caller buffers (`hn::LoadU`/`StoreU`), and `+256 B` internal scratch cache-line coloring to mitigate 4K-aliasing for arrays $\ge 4\text{ KiB}$. **Thread-safety:** threads may share a `Plan<T>`. With a caller `scratch` buffer, transforms never touch shared memory; with `nullptr` scratch (and for in-place `reorder`) the work area is on the stack up to 16 KiB, and above that the plan's buffer serves one call at a time, the others getting `Status::kPlanBusy`.
 - **Strict IEEE 754 Discipline:** Never enables `-ffast-math` globally (zero `crtfastmath.o` linkage); all twiddles (pass, finalize, real edge-block, and wide VLA tile tables) are pre-computed in `double` during `Plan<T>::try_create` using 64-bit integer quadrant+octant reduction with exact $0, \pm 1, \pm 1/\sqrt{2}$ anchors (Schatzman 1996) — zero runtime `cos`/`sin` calls in hot paths.
 
 ## Quick Start
 
 **Requirements:** CMake >= 3.22, a C++20 compiler (CI uses Clang), and network access at configure time (`FetchContent` downloads Highway 1.4.0).
 
-As a subproject:
+As a subproject (the target requires C++20 and passes that on to yours):
 
 ```cmake
 set(HWYMYPFFFT_BUILD_TESTS OFF CACHE BOOL "")       # tests and benchmarks default to ON
@@ -40,7 +40,7 @@ C++:
 
 int main() {
   constexpr std::size_t kN = 1024;
-  hwymypffft::Plan<float> plan;  // allocates once; not for concurrent use
+  hwymypffft::Plan<float> plan;  // allocates once; threads may share it
   if (hwymypffft::Plan<float>::try_create(kN, hwymypffft::TransformKind::kReal, plan) !=
       hwymypffft::Status::kOk) {
     return 1;
@@ -66,7 +66,7 @@ int main() {
 }
 ```
 
-C (see [`c_api.h`](include/hwymypffft/c_api.h); `reorder` and `zconvolve_no_accu` are not exposed yet):
+C (see [`c_api.h`](include/hwymypffft/c_api.h); `reorder` and `zconvolve_no_accu` are not exposed yet). The library itself is C++, so a C project must enable both languages: `project(app LANGUAGES C CXX)`.
 
 ```c
 #include <stdio.h>
@@ -94,8 +94,9 @@ int main(void) {
 | **x86-64 AVX2+FMA** | 8 | 4 | `CappedTag<T, 4>` for `float` | `CI_TESTED` (dynamic and static dispatch; benchmarks; asm audit with a [stack budget](docs/AUDIT.md)) |
 | **x86-64 SSE2 / SSSE3 / SSE4** | 4 | 2 | N/A | `CI_TESTED` (benchmarks with numerical gate, `N = 64 … 1048576`; not audited) |
 | **x86-64 AVX-512** | 16 | 8 | `CappedTag<T, 4>` | `MANUAL` (tests and benchmark gate on an Intel Xeon, 2026-12-22; in CI only when the runner CPU has it; audit not clean) |
-| **ARM SVE / SVE2 / RISC-V RVV** | VLA | VLA | `CappedTag<T, 4>` | `CROSS_ARCH_PORTABLE` (zero VLA stack arrays; pre-allocated `tile_scratch`) |
-| **WASM SIMD128 / EMU128 / SCALAR** | 4 / 1 | 2 / 1 | N/A | `MULTI_WIDTH_VERIFIED` (`W = 1, 2, 4` verified via `hwymypffft_widths`) |
+| **ARM SVE / SVE2 / RISC-V RVV** | VLA | VLA | `CappedTag<T, 4>` | `CROSS_ARCH_PORTABLE` (zero VLA stack arrays; vectors capped at 512 bits) |
+| **SCALAR** | 1 | 1 | N/A | `CI_TESTED` (full test suite with `HWY_COMPILE_ONLY_SCALAR`) |
+| **WASM SIMD128 / EMU128** | 4 | 2 | N/A | `MULTI_WIDTH_VERIFIED` (`W = 1, 2, 4` verified via `hwymypffft_widths`) |
 
 ## Modular Architecture (Anti-God-File)
 
@@ -144,14 +145,15 @@ ctest --test-dir build-static --output-on-failure
 ```
 
 ### 4. Test Suite & Oracles
-Five test executables run under Release Dynamic, Release Static, and ASan+UBSan:
+Six test executables run under Release Dynamic, Release Static, and ASan+UBSan:
 - `hwymypffft_smoke`: Public API smoke & basic contract checks.
 - `hwymypffft_parity`: Full upstream `marton78/pffft` parity (`N = 32..65536`, 24 complex + 23 real mixed-radix $2^a 3^b 5^c$ sizes, `float` & `double`, in-place & out-of-place, unaligned `+1` scalar offset buffers, Parseval identity, circular convolution via `zconvolve_accumulate` and `zconvolve_no_accu`).
 - `hwymypffft_ergun`: Ergün (1995) $O(N \log N)$ algebraic verification (impulse, linearity, circular time-shift), 5 BMOA numerical stress families (catastrophic cancellation, dynamic range $10^6$, mixed magnitudes, near-subnormal/zero, Nyquist alternating), and dyadic tone bit-exactness.
 - `hwymypffft_contract_rt`: Error contracts (`InvalidSize`, `NullPointer`, `IncompatibleSpectrum`, C API opaque handles), zero-heap-allocation proof (`alloc_count == 0` via custom `operator new`), and runtime `hwy::DisableTargets` target-switching verification (complex `N = 128` only, so wide AVX-512 kernels are not exercised by it).
 - `hwymypffft_widths`: Multi-width kernel verification (`W = 1, 2, 4` for `float`; `W = 1, 2` for `double`; real & complex) against upstream `marton78/pffft`.
+- `hwymypffft_threads`: one plan shared by four threads; every result must be bit-identical to the single-thread one.
 
-A sixth CTest entry, `hwymypffft_bench_isa`, runs the benchmark briefly on every target the CPU offers, with its numerical gate (native builds with benchmarks on; needs Python 3).
+A seventh CTest entry, `hwymypffft_bench_isa`, runs the benchmark briefly on every target the CPU offers, with its numerical gate (native builds with benchmarks on; needs Python 3).
 
 #### 169-Bit Quantized-Input Oracle (`mpmath`, `dps=50`)
 Evaluated on exact quantized input bytes $x_q$ (never pre-quantized analytical spectra):
