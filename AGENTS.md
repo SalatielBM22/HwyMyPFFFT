@@ -157,4 +157,5 @@ Say why, and what is not obvious from the code: the layout of a buffer, the reas
 
 - Conventional commit messages in English (`fix:`, `feat:`, `perf:`, `docs:`, `build:`, `test:`), with a body that says why.
 - No tool or AI attribution trailers.
+- External contributors sign [`CLA.md`](CLA.md) when the CLA check asks; do not edit `signatures/` by hand.
 - A pull request states what was run and what was not, and adds a line to `CHANGELOG.md` for any change a user can see.

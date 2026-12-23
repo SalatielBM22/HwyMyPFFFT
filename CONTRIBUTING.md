@@ -6,6 +6,7 @@ Issues and pull requests are welcome.
 
 - This is a direct port of [`marton78/pffft`](https://github.com/marton78/pffft). Code taken or adapted from upstream must keep its authors in the file header. Do not bring in code under GPL, LGPL or AGPL.
 - Contributions are accepted under the repository's [BSD 3-Clause license](LICENSE).
+- External contributors also sign the [Contributor License Agreement](CLA.md) once: the CLA check asks on your first pull request, and you answer with the comment it shows.
 - Build, test and style rules are in [AGENTS.md](AGENTS.md); the design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Pull requests

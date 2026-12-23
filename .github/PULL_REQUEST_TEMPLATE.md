@@ -8,6 +8,7 @@
 - [ ] Kernels or flags changed: mpmath oracle and assembly audit (x86-64 AVX2, ARM64 NEON)
 - [ ] Speed claimed: old and new measured on the same machine, with the A/A drift
 - [ ] `CHANGELOG.md` updated if a user can see the change
+- [ ] External contributor: I have read [`CLA.md`](../CLA.md) and will sign if the CLA check asks
 
 ## Measured on
 

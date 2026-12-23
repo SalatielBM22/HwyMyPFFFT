@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 - Run-time dispatch across Highway targets, with a width that follows `N` (native, eight lanes, four lanes).
 - Benchmarks against upstream on every SIMD target, with generated tables and charts under `docs/benchmarks/`; runs on `main` publish their results.
 - Assembly audit of the hot loops, a 169-bit reference check and a copyright-header check.
+- A contributor license agreement (`CLA.md`), checked on pull requests.
 
 ### Changed
 
