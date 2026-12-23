@@ -23,8 +23,13 @@ def _capture(cmd: list[str], cwd: Path | None = None) -> str | None:
         return None
 
 
-def cpu_model() -> str:
-    """lscpu's model names, several on big.LITTLE parts, or what Python knows."""
+def cpu_model(cpu: int = -1) -> str:
+    """The pinned CPU's model; else every model lscpu names, or what Python knows."""
+    if cpu >= 0:
+        for line in (_capture(["lscpu", "-e=CPU,MODELNAME"]) or "").splitlines()[1:]:
+            number, _, name = line.strip().partition(" ")
+            if number == str(cpu) and name.strip():
+                return name.strip()
     names = [line.split(":", 1)[1].strip()
              for line in (_capture(["lscpu"]) or "").splitlines()
              if line.startswith("Model name:")]
@@ -77,7 +82,7 @@ def build_manifest(*, repo: Path, build_dir: Path, label: str, cpu_pinned: int, 
         "dirty": bool(changed),
         "github_run_id": env.get("GITHUB_RUN_ID", ""),
         "machine": f"{platform.system()} {platform.machine()}",
-        "cpu_model": cpu_model(),
+        "cpu_model": cpu_model(cpu_pinned),
         "cpu_pinned": cpu_pinned,
         "compiler": _redact(compiler, repo, build_dir) if compiler else UNKNOWN,
         "highway_sha": _revision(deps / "highway-src") or UNKNOWN,

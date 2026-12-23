@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import bench_manifest
 
@@ -63,6 +64,24 @@ class Manifest(unittest.TestCase):
         self.assertEqual(made["compiler"], "unknown")
         self.assertEqual(made["commit"], "unknown")
         self.assertEqual(made["highway_sha"], "unknown")
+
+
+class CpuModel(unittest.TestCase):
+    """big.LITTLE: a pinned run belongs to one core type."""
+
+    def lscpu(self, cmd, cwd=None):
+        if "-e=CPU,MODELNAME" in cmd:
+            return "CPU MODELNAME\n  0 Cortex-A55\n  7 Cortex-A78"
+        return "Model name:    Cortex-A55\nModel name:    Cortex-A78"
+
+    def test_a_pinned_run_is_named_after_the_core_it_ran_on(self):
+        with mock.patch.object(bench_manifest, "_capture", self.lscpu):
+            self.assertEqual(bench_manifest.cpu_model(7), "Cortex-A78")
+
+    def test_otherwise_every_core_type_is_named(self):
+        with mock.patch.object(bench_manifest, "_capture", self.lscpu):
+            self.assertEqual(bench_manifest.cpu_model(-1), "Cortex-A55 + Cortex-A78")
+            self.assertEqual(bench_manifest.cpu_model(99), "Cortex-A55 + Cortex-A78")
 
 
 if __name__ == "__main__":
