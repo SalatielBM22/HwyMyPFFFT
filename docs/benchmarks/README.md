@@ -5,7 +5,24 @@ Every ratio here is **upstream PFFFT's median time divided by this library's**: 
 ## Results
 
 <!-- BENCH_SYNC:START -->
-No benchmark data is committed yet.
+### Cortex-A78
+
+Commit `9d76ec3`, 2026-12-23, clang version 21.1.8, 15 rounds, measured by hand, pinned to CPU 7.
+Files: [results.csv](hosts/cortex-a78/results.csv) · [manifest.json](hosts/cortex-a78/manifest.json) · [summary.md](hosts/cortex-a78/summary.md)
+
+Dispatch target `NEON`, geometric mean (lowest to highest) over all sizes:
+
+|  | float real | float complex | float convolution | double real | double complex |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| ratio | 0.92 (0.69–1.10) | 0.88 (0.56–1.04) | 0.97 (0.81–1.03) | 0.87 (0.77–0.94) | 0.88 (0.71–1.23) |
+
+A/A noise: median 0.47%, worst cell 30.2%.
+
+![Throughput: Cortex-A78](hosts/cortex-a78/throughput.png)
+
+![Speed relative to PFFFT: Cortex-A78](hosts/cortex-a78/speedup.png)
+
+![Every SIMD target: Cortex-A78](hosts/cortex-a78/targets.png)
 <!-- BENCH_SYNC:END -->
 
 ## Where the data lives
@@ -44,6 +61,8 @@ One target, or a few sizes: `hwymypffft_bench --list-targets`, then `--target NA
 | SSE2, SSSE3, SSE4 | SSE baseline |
 | AVX2, AVX3 and wider | x86-64-v3 (AVX2+FMA) |
 | NEON and SVE targets | NEON |
+
+`float` cells cover real and complex transforms, ordered and unordered, and spectral convolution. `double` cells cover real ordered and complex ordered and unordered; `double` real unordered and `double` convolution are not timed.
 
 `double` on NEON, `SVE2_128` and the SSE targets is not like for like: upstream works four values wide there, on two 128-bit registers, while this library works two wide.
 

@@ -16,7 +16,9 @@ A C++20 port of [PFFFT](https://github.com/marton78/pffft) with the hand-written
 Upstream's time divided by this library's, so **above 1.00 this library is faster**. It is not faster everywhere: check the [results by size](docs/benchmarks/README.md) for the sizes and CPUs you care about.
 
 <!-- BENCH_SYNC:START -->
-No benchmark data is committed yet.
+| Machine | Target | float real | float complex | float convolution | double real | double complex |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| Cortex-A78 | `NEON` | 0.92 | 0.88 | 0.97 | 0.87 | 0.88 |
 <!-- BENCH_SYNC:END -->
 
 ![Speed relative to PFFFT on the x86-64 runner, by operation and size](docs/benchmarks/ci/x86-64/speedup.png)

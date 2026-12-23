@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-23T18:41:02.994108+00:00",
+  "label": "cortex-a78",
+  "commit": "9d76ec38b8fdb204326829228216347364690fef",
+  "dirty": false,
+  "github_run_id": "",
+  "machine": "Android aarch64",
+  "cpu_model": "Cortex-A78",
+  "cpu_pinned": 7,
+  "compiler": "clang version 21.1.8",
+  "highway_sha": "2607d3b5b0113992fe84d3848859eae13b3b52c1",
+  "pffft_sha": "4d219e1fa29609b74b6026aa41b902b91d67db1c",
+  "rounds": 15,
+  "rt_samples": 200,
+  "sizes": [
+    64,
+    256,
+    1024,
+    4096,
+    16384,
+    65536,
+    262144,
+    1048576
+  ],
+  "targets": [
+    "NEON",
+    "NEON_WITHOUT_AES"
+  ],
+  "dispatch_target": "NEON",
+  "lscpu": "Architecture:                            aarch64\nCPU op-mode(s):                          32-bit, 64-bit\nByte Order:                              Little Endian\nCPU(s):                                  8\nOn-line CPU(s) list:                     0-7\nVendor ID:                               ARM\nModel name:                              Cortex-A55\nModel:                                   0\nThread(s) per core:                      1\nCore(s) per socket:                      6\nSocket(s):                               1\nStepping:                                r2p0\nCPU(s) scaling MHz:                      100%\nCPU max MHz:                             2000.0000\nCPU min MHz:                             400.0000\nBogoMIPS:                                26.00\nFlags:                                   fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\nModel name:                              Cortex-A78\nModel:                                   0\nThread(s) per core:                      1\nCore(s) per socket:                      2\nSocket(s):                               1\nStepping:                                r1p0\nCPU(s) scaling MHz:                      46%\nCPU max MHz:                             2500.0000\nCPU min MHz:                             450.0000\nBogoMIPS:                                26.00\nFlags:                                   fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\nVulnerability Gather data sampling:      Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Not affected\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; __user pointer sanitization\nVulnerability Spectre v2:                Vulnerable: Unprivileged eBPF enabled\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected"
+}
