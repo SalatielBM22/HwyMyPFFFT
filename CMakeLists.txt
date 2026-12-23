@@ -15,6 +15,7 @@ option(HWYMYPFFFT_STATIC_DISPATCH "Compile Highway with HWY_COMPILE_ONLY_STATIC"
 option(HWYMYPFFFT_BUILD_TESTS "Build unit and parity tests against upstream marton78/pffft" ON)
 option(HWYMYPFFFT_BUILD_BENCHMARKS "Build single-process interleaved benchmarks" ON)
 option(HWYMYPFFFT_BUILD_C_API "Build thin extern \"C\" ABI wrapper" ON)
+option(HWYMYPFFFT_BUILD_PFFFT_COMPAT "Build HwyMyPFFFT::pffft, the pffft.h API" ON)
 option(HWYMYPFFFT_ENABLE_SVE "Also build the SVE2_128, SVE2 and SVE targets on ARM64" OFF)
 option(HWYMYPFFFT_ENABLE_SANITIZERS "Enable ASan + UBSan on GCC/Clang" OFF)
 option(HWYMYPFFFT_INSTALL "Install the library, its CMake package and Highway"
@@ -107,6 +108,29 @@ function(hwymypffft_apply_compile_options target_name)
 endfunction()
 
 hwymypffft_apply_compile_options(hwymypffft)
+
+# Upstream's own API (pffft.h, pffft_double.h, pffft.hpp) over Plan<T>. It has
+# upstream's symbol names, so a binary links this or upstream PFFFT, not both.
+if(HWYMYPFFFT_BUILD_PFFFT_COMPAT)
+  add_library(hwymypffft_pffft STATIC
+    compat/src/pffft.cpp
+    compat/src/pffft_double.cpp
+    compat/src/pffft_types.cpp
+  )
+  add_library(HwyMyPFFFT::pffft ALIAS hwymypffft_pffft)
+  set_target_properties(hwymypffft_pffft PROPERTIES
+    EXPORT_NAME pffft
+    POSITION_INDEPENDENT_CODE ON
+  )
+  target_include_directories(hwymypffft_pffft PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/compat/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/hwymypffft/compat>
+  )
+  target_include_directories(hwymypffft_pffft PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(hwymypffft_pffft PUBLIC PFFFT_STATIC_DEFINE)
+  target_link_libraries(hwymypffft_pffft PUBLIC hwymypffft)
+  hwymypffft_apply_compile_options(hwymypffft_pffft)
+endif()
 
 # Upstream marton78/pffft reference oracle (tests & benchmarks only)
 if(HWYMYPFFFT_BUILD_TESTS OR HWYMYPFFFT_BUILD_BENCHMARKS)
@@ -230,6 +254,37 @@ if(HWYMYPFFFT_BUILD_TESTS)
   )
   hwymypffft_apply_compile_options(hwymypffft_zero_phase)
   add_test(NAME hwymypffft_zero_phase COMMAND hwymypffft_zero_phase)
+
+  if(HWYMYPFFFT_BUILD_PFFFT_COMPAT)
+    # Upstream's own tests, unchanged, against this library instead of PFFFT.
+    foreach(_precision FLOAT DOUBLE)
+      string(TOLOWER ${_precision} _name)
+      add_executable(hwymypffft_upstream_${_name}
+        ${pffft_upstream_SOURCE_DIR}/tests/test_pffft.c
+        tests/pffft/upstream_validate.c
+      )
+      target_compile_definitions(hwymypffft_upstream_${_name}
+        PRIVATE PFFFT_ENABLE_${_precision} _USE_MATH_DEFINES)
+      target_link_libraries(hwymypffft_upstream_${_name} PRIVATE HwyMyPFFFT::pffft)
+      if(NOT MSVC)
+        target_link_libraries(hwymypffft_upstream_${_name} PRIVATE m)
+      endif()
+      add_test(NAME hwymypffft_upstream_${_name} COMMAND hwymypffft_upstream_${_name})
+    endforeach()
+
+    add_executable(hwymypffft_upstream_cpp ${pffft_upstream_SOURCE_DIR}/tests/test_pffft.cpp)
+    target_compile_definitions(hwymypffft_upstream_cpp
+      PRIVATE PFFFT_ENABLE_FLOAT PFFFT_ENABLE_DOUBLE _USE_MATH_DEFINES)
+    target_link_libraries(hwymypffft_upstream_cpp PRIVATE HwyMyPFFFT::pffft)
+    add_test(NAME hwymypffft_upstream_cpp COMMAND hwymypffft_upstream_cpp)
+
+    add_executable(hwymypffft_pffft_compat
+      tests/test_pffft_compat.cpp tests/pffft/bad_enum.c)
+    target_link_libraries(hwymypffft_pffft_compat
+      PRIVATE HwyMyPFFFT::pffft Threads::Threads)
+    hwymypffft_apply_compile_options(hwymypffft_pffft_compat)
+    add_test(NAME hwymypffft_pffft_compat COMMAND hwymypffft_pffft_compat)
+  endif()
 
   add_executable(hwymypffft_threads
     tests/test_threads.cpp

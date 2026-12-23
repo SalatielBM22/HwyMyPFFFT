@@ -46,6 +46,9 @@ inline constexpr std::size_t kMaxTransformSize = (std::size_t{1} << 26);
   return rem == 1u;
 }
 
+// The name of the Highway target that a plan created now would run on.
+[[nodiscard]] const char* dispatched_target_name() noexcept;
+
 template <typename T>
 class Plan {
  public:

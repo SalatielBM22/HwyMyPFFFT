@@ -174,6 +174,8 @@ KernelTable<T> resolve_kernels(detail::KernelWidth width) noexcept {
 
 }  // namespace
 
+const char* dispatched_target_name() noexcept { return HWY_DYNAMIC_DISPATCH(QueryTargetName)(); }
+
 template <typename T>
 struct Plan<T>::Impl {
   std::size_t n = 0;

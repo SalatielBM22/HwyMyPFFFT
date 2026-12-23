@@ -17,8 +17,10 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONSUMER = ROOT / "tests" / "install_consumer"
 
-# Upstream PFFFT is a test oracle; installing its headers would shadow a real one.
+# Upstream PFFFT is a test oracle; installing its files would shadow a real one.
+# The compatibility headers keep upstream's names, inside this project's folder.
 FOREIGN = ("pffft", "pffastconv", "pfdsp")
+COMPAT_HEADERS = ("include", "hwymypffft", "compat")
 HIGHWAY_VERSION = "1.4.0"  # the GIT_TAG in CMakeLists.txt
 
 
@@ -32,8 +34,9 @@ def run(cmd) -> str:
 
 def foreign_files(prefix: pathlib.Path) -> list:
     return [path.relative_to(prefix).as_posix() for path in prefix.rglob("*")
-            if any(part.lower().removeprefix("lib").startswith(FOREIGN)
-                   for part in path.relative_to(prefix).parts)]
+            if path.relative_to(prefix).parts[:len(COMPAT_HEADERS)] != COMPAT_HEADERS
+            and any(part.lower().removeprefix("lib").startswith(FOREIGN)
+                    for part in path.relative_to(prefix).parts)]
 
 
 def cache_value(build: pathlib.Path, name: str) -> str:
@@ -60,6 +63,7 @@ def main() -> int:
     args = parser.parse_args()
 
     c_api = cache_value(args.build, "HWYMYPFFFT_BUILD_C_API") != "OFF"
+    compat = cache_value(args.build, "HWYMYPFFFT_BUILD_PFFFT_COMPAT") != "OFF"
     with tempfile.TemporaryDirectory() as tmp:
         prefix, build = pathlib.Path(tmp) / "prefix", pathlib.Path(tmp) / "consumer"
         run(["cmake", "--install", args.build, "--prefix", prefix])
@@ -80,13 +84,15 @@ def main() -> int:
         run(["cmake", "-S", CONSUMER, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
              f"-DHwyMyPFFFT_DIR={package.parent}",
              f"-DCONSUMER_C={'ON' if c_api else 'OFF'}",
+             f"-DCONSUMER_PFFFT={'ON' if compat else 'OFF'}",
              "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF"])
         highway = pathlib.Path(cache_value(build, "hwy_DIR")).resolve()
         if not highway.is_relative_to(prefix.resolve()):
             print(f"FAIL: the consumer took Highway from {highway}, not from the package")
             return 1
         run(["cmake", "--build", build, "-j"])
-        for name in ("consumer_cpp", "consumer_c") if c_api else ("consumer_cpp",):
+        names = ["consumer_cpp"] + ["consumer_c"] * c_api + ["consumer_pffft"] * compat
+        for name in names:
             print(f"OK {name}: {run([build / name]).strip()}")
         print("OK consumer_shared: built")
     return 0

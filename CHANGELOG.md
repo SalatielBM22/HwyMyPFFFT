@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 - C wrapper: `reorder` and `zconvolve_no_accu`.
 - Complex transforms of 16 points, the smallest size upstream takes.
 - Zero-phase filtering: `Plan::zconvert_zero_phase` and `Plan::zconvolve_zero_phase`.
+- `HwyMyPFFFT::pffft`, the `pffft.h`, `pffft_double.h` and `pffft.hpp` API over this library, tested with upstream's own tests.
 
 ### Changed
 

@@ -16,6 +16,7 @@ A direct port of [`marton78/pffft`](https://github.com/marton78/pffft) at commit
 | `src/kernels/convolve-inl.hpp` | Spectral multiply, with the real DC/Nyquist fix-up | `zconvolve_*` |
 | `src/kernels/zero_phase-inl.hpp` | Zero-phase conversion and multiply | `zconvert_zp`, `zconvolve_zp` |
 | `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp` | Per-target entry points, dispatch, `Plan<T>` | `pffft_dispatch.*`, `src/variants/` |
+| `compat/include/pffft/`, `compat/src/` | `HwyMyPFFFT::pffft`: upstream's headers, verbatim, over `Plan<T>` | `pffft.h` |
 
 ## Width and dispatch
 
@@ -54,6 +55,7 @@ Creating, moving or destroying a plan needs exclusive access; everything else ma
 | transform with `nullptr` scratch, or in-place `reorder` | none up to 16 KiB (stack); above that the plan's buffer, one caller at a time, others get `kPlanBusy` |
 | `reorder` into a separate output | none |
 | `zconvolve_*`, zero-phase calls | none; concurrent calls need their own outputs |
+| `pffft_transform` and `_ordered` with `work == NULL` | as with a `nullptr` scratch, but a caller that finds the buffer taken works on its own stack instead |
 
 ## Known performance gaps
 

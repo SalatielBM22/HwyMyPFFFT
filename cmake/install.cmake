@@ -8,6 +8,16 @@ set(HWYMYPFFFT_PACKAGE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/HwyMyPFFFT)
 install(TARGETS hwymypffft EXPORT HwyMyPFFFTTargets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
+if(HWYMYPFFFT_BUILD_PFFFT_COMPAT)
+  install(TARGETS hwymypffft_pffft EXPORT HwyMyPFFFTTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  )
+  # Upstream's header names, in a folder of this project: a real PFFFT installed
+  # in the same prefix keeps its include/pffft.
+  install(DIRECTORY ${PROJECT_SOURCE_DIR}/compat/include/pffft
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hwymypffft/compat
+  )
+endif()
 if(HWYMYPFFFT_BUILD_C_API)
   set(HWYMYPFFFT_HEADER_PATTERN "*.h*")
 else()
