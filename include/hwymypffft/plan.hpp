@@ -73,6 +73,8 @@ class Plan {
   [[nodiscard]] std::size_t size() const noexcept;
   [[nodiscard]] TransformKind kind() const noexcept;
   [[nodiscard]] std::size_t simd_lanes() const noexcept;
+  // True when the size did not allow the target's own width and the plan runs
+  // four lanes wide (128-bit float, 256-bit double).
   [[nodiscard]] bool uses_128bit_fallback() const noexcept;
   [[nodiscard]] std::size_t scratch_elements() const noexcept;
   [[nodiscard]] std::size_t alignment_bytes() const noexcept;

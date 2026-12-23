@@ -13,6 +13,8 @@
 #include <cstring>
 #include <vector>
 
+#include "src/target_policy.hpp"  // the kernels under test must be the library's
+
 #include <hwy/aligned_allocator.h>
 #include <hwy/highway.h>
 

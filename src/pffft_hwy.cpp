@@ -5,6 +5,8 @@
 //
 // Translation unit orchestrating Google Highway dynamic/static dispatch.
 
+#include "src/target_policy.hpp"  // before any Highway header
+
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -20,6 +22,7 @@
 
 #include "hwymypffft/hwymypffft.hpp"
 #include "src/pffft_hwy-inl.hpp"
+#include "src/width_policy.hpp"
 
 #if HWY_ONCE
 namespace hwymypffft {
@@ -37,21 +40,25 @@ HWY_EXPORT_T(QueryCapped4LanesF64, QueryCapped4Lanes<double>);
 
 HWY_EXPORT_T(ZConvolveAccScalableF32, ZConvolveAccumulateScalable<float>);
 HWY_EXPORT_T(ZConvolveAccCapped4F32, ZConvolveAccumulateCapped4<float>);
+HWY_EXPORT_T(ZConvolveAccCapped8F32, ZConvolveAccumulateCapped8<float>);
 HWY_EXPORT_T(ZConvolveAccScalableF64, ZConvolveAccumulateScalable<double>);
 HWY_EXPORT_T(ZConvolveAccCapped4F64, ZConvolveAccumulateCapped4<double>);
 
 HWY_EXPORT_T(ZConvolveNoAccuScalableF32, ZConvolveNoAccuScalable<float>);
 HWY_EXPORT_T(ZConvolveNoAccuCapped4F32, ZConvolveNoAccuCapped4<float>);
+HWY_EXPORT_T(ZConvolveNoAccuCapped8F32, ZConvolveNoAccuCapped8<float>);
 HWY_EXPORT_T(ZConvolveNoAccuScalableF64, ZConvolveNoAccuScalable<double>);
 HWY_EXPORT_T(ZConvolveNoAccuCapped4F64, ZConvolveNoAccuCapped4<double>);
 
 HWY_EXPORT_T(TransformScalableF32, TransformScalable<float>);
 HWY_EXPORT_T(TransformCapped4F32, TransformCapped4<float>);
+HWY_EXPORT_T(TransformCapped8F32, TransformCapped8<float>);
 HWY_EXPORT_T(TransformScalableF64, TransformScalable<double>);
 HWY_EXPORT_T(TransformCapped4F64, TransformCapped4<double>);
 
 HWY_EXPORT_T(ReorderScalableF32, ReorderScalable<float>);
 HWY_EXPORT_T(ReorderCapped4F32, ReorderCapped4<float>);
+HWY_EXPORT_T(ReorderCapped8F32, ReorderCapped8<float>);
 HWY_EXPORT_T(ReorderScalableF64, ReorderScalable<double>);
 HWY_EXPORT_T(ReorderCapped4F64, ReorderCapped4<double>);
 
@@ -120,18 +127,23 @@ struct KernelTable {
 
 // Call only after a dispatched call has initialised Highway's chosen target.
 template <typename T>
-KernelTable<T> resolve_kernels(bool capped4) noexcept {
+KernelTable<T> resolve_kernels(detail::KernelWidth width) noexcept {
   if constexpr (std::is_same_v<T, float>) {
-    if (capped4) {
+    if (width == detail::KernelWidth::kFour) {
       return {HWY_DYNAMIC_POINTER_T(TransformCapped4F32), HWY_DYNAMIC_POINTER_T(ReorderCapped4F32),
               HWY_DYNAMIC_POINTER_T(ZConvolveAccCapped4F32),
               HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped4F32)};
+    }
+    if (width == detail::KernelWidth::kEight) {
+      return {HWY_DYNAMIC_POINTER_T(TransformCapped8F32), HWY_DYNAMIC_POINTER_T(ReorderCapped8F32),
+              HWY_DYNAMIC_POINTER_T(ZConvolveAccCapped8F32),
+              HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped8F32)};
     }
     return {HWY_DYNAMIC_POINTER_T(TransformScalableF32), HWY_DYNAMIC_POINTER_T(ReorderScalableF32),
             HWY_DYNAMIC_POINTER_T(ZConvolveAccScalableF32),
             HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuScalableF32)};
   } else {
-    if (capped4) {
+    if (width == detail::KernelWidth::kFour) {
       return {HWY_DYNAMIC_POINTER_T(TransformCapped4F64), HWY_DYNAMIC_POINTER_T(ReorderCapped4F64),
               HWY_DYNAMIC_POINTER_T(ZConvolveAccCapped4F64),
               HWY_DYNAMIC_POINTER_T(ZConvolveNoAccuCapped4F64)};
@@ -151,7 +163,7 @@ struct Plan<T>::Impl {
   std::size_t lanes = 4;
   std::size_t ncvec = 0;
   std::size_t nf = 0;
-  bool use_128bit_fallback = false;
+  detail::KernelWidth width = detail::KernelWidth::kNative;
   KernelTable<T> kernels;
   std::size_t scratch_count = 0;
   const char* target_name = "unknown";
@@ -187,17 +199,13 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
   }
 
   const std::size_t native_lanes = active_scalable_lanes<T>();
-  // PFFFT's 2D W-way decomposition requires dk = Ncvec / W >= 1 integer:
-  //   Real:    N % (2 * W * W) == 0
-  //   Complex: N % (W * W) == 0
-  // On wide SIMD targets (W > 4: AVX2 f32, AVX-512, SVE), sizes that do not
-  // divide 2*W^2 / W^2 fall back automatically to CappedTag<T, 4> (128-bit).
-  const std::size_t req_native_mult =
-      (kind == TransformKind::kReal) ? (2u * native_lanes * native_lanes)
-                                     : (native_lanes * native_lanes);
-  const bool fallback_128 = (native_lanes > 4u) && ((n % req_native_mult) != 0u);
-  const std::size_t effective_lanes =
-      fallback_128 ? active_capped4_lanes<T>() : native_lanes;
+  const detail::KernelWidth width = detail::choose_kernel_width(n, kind, native_lanes);
+  std::size_t effective_lanes = native_lanes;
+  if (width == detail::KernelWidth::kEight) {
+    effective_lanes = 8u;
+  } else if (width == detail::KernelWidth::kFour) {
+    effective_lanes = active_capped4_lanes<T>();
+  }
 
   auto impl = std::unique_ptr<Impl>(new (std::nothrow) Impl());
   if (!impl) {
@@ -207,8 +215,8 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
   impl->n = n;
   impl->kind = kind;
   impl->lanes = effective_lanes;
-  impl->use_128bit_fallback = fallback_128;
-  impl->kernels = resolve_kernels<T>(fallback_128);
+  impl->width = width;
+  impl->kernels = resolve_kernels<T>(width);
   impl->ncvec = ((kind == TransformKind::kReal) ? (n / 2u) : n) / effective_lanes;
   impl->scratch_count = scalars_per_transform<T>(n, kind);
   impl->target_name = HWY_DYNAMIC_DISPATCH(QueryTargetName)();
@@ -277,7 +285,7 @@ std::size_t Plan<T>::simd_lanes() const noexcept {
 
 template <typename T>
 bool Plan<T>::uses_128bit_fallback() const noexcept {
-  return impl_ ? impl_->use_128bit_fallback : false;
+  return impl_ && impl_->width == detail::KernelWidth::kFour;
 }
 
 template <typename T>

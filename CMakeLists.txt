@@ -15,6 +15,7 @@ option(HWYMYPFFFT_STATIC_DISPATCH "Compile Highway with HWY_COMPILE_ONLY_STATIC"
 option(HWYMYPFFFT_BUILD_TESTS "Build unit and parity tests against upstream marton78/pffft" ON)
 option(HWYMYPFFFT_BUILD_BENCHMARKS "Build single-process interleaved benchmarks" ON)
 option(HWYMYPFFFT_BUILD_C_API "Build thin extern \"C\" ABI wrapper" ON)
+option(HWYMYPFFFT_ENABLE_SVE "Also build the SVE2_128, SVE2 and SVE targets on ARM64" OFF)
 option(HWYMYPFFFT_ENABLE_SANITIZERS "Enable ASan + UBSan on GCC/Clang" OFF)
 
 include(FetchContent)
@@ -64,6 +65,10 @@ target_compile_features(hwymypffft PUBLIC cxx_std_20)
 
 if(HWYMYPFFFT_STATIC_DISPATCH)
   target_compile_definitions(hwymypffft PUBLIC HWY_COMPILE_ONLY_STATIC)
+endif()
+
+if(HWYMYPFFFT_ENABLE_SVE)
+  target_compile_definitions(hwymypffft PUBLIC HWYMYPFFFT_ENABLE_SVE=1)
 endif()
 
 if(HWYMYPFFFT_BUILD_C_API)
@@ -159,6 +164,20 @@ if(HWYMYPFFFT_BUILD_TESTS)
   )
   hwymypffft_apply_compile_options(hwymypffft_contract_rt)
   add_test(NAME hwymypffft_contract_rt COMMAND hwymypffft_contract_rt)
+
+  add_executable(hwymypffft_dispatch_policy
+    tests/test_dispatch_policy.cpp
+  )
+  target_link_libraries(hwymypffft_dispatch_policy
+    PRIVATE
+      HwyMyPFFFT::hwymypffft
+  )
+  target_include_directories(hwymypffft_dispatch_policy
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+  )
+  hwymypffft_apply_compile_options(hwymypffft_dispatch_policy)
+  add_test(NAME hwymypffft_dispatch_policy COMMAND hwymypffft_dispatch_policy)
 
   add_executable(hwymypffft_widths
     tests/test_widths.cpp

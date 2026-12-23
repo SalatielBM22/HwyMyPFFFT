@@ -13,7 +13,8 @@
    - In AVX2/AVX-512, `hn::InterleaveLower` / `hn::InterleaveUpper` operate **within each 128-bit block**, not across the full vector. Use `hn::LoadInterleaved2` / `hn::StoreInterleaved2` for AoS↔SoA and explicit cross-block permutations (`InterleaveLowerBlocks`/`InterleaveUpperBlocks` in Highway 1.4.0 or 128-bit block decomposition) for `lanes x lanes` transposes.
    - For Scalable Vector Extension targets (**ARM SVE/SVE2, RISC-V RVV**), `hn::Lanes(d)` is a **runtime value**, never `constexpr`. Never declare stack arrays sized with `hn::Lanes(d)`.
 3. **Small-$N$ Automatic Fallback:**
-   - When `N` is smaller than the minimum stage width required by `hn::ScalableTag<T>` on wide vectors (e.g., `N = 32, 64` on AVX2/AVX-512/SVE), `Plan<T>::try_create` must dispatch that plan to a `hn::CappedTag<T, 4>` (128-bit) instantiation.
+   - A plan runs `W` lanes wide only when `N` is a multiple of `2W^2` (real) or `W^2` (complex). Otherwise `Plan<T>::try_create` must dispatch it narrower: to `hn::CappedTag<T, 8>` on targets with more than 8 lanes when `N` allows eight, and to `hn::CappedTag<T, 4>` otherwise (e.g., real `N = 32, 64` on AVX2/AVX-512). The rule lives in `src/width_policy.hpp`.
+   - On ARM64 the default build leaves out `SVE2_128`, `SVE2` and `SVE` (measured slower than NEON on 128-bit cores); see `src/target_policy.hpp` for the builds it does not apply to.
 4. **Real-Time Memory & Boundary Safety:**
    - Zero heap allocations during `transform_unordered`, `transform_ordered`, `zconvolve_accumulate`, `zconvolve_no_accu`, and `reorder`.
    - Never assume caller buffers are aligned beyond `alignof(T)`: use `hn::LoadU` / `hn::StoreU` on public input/output pointers, `HWY_RESTRICT` on non-overlapping pointers, and `hwy::AllocateAligned<T>` for internal twiddles/scratch.
