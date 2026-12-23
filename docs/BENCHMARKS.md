@@ -37,7 +37,7 @@ CTest runs a short version (`hwymypffft_bench_isa`, `N = 128` and `16384`).
 
 The `Benchmarks` workflow runs on pull requests and pushes to `main`, on an x86-64 and an ARM64 runner, with `N = 64 … 1048576`. The report is in the run summary; CSV files are attached as artifacts.
 
-Hosted runners are shared virtual machines and their CPU model changes between runs. Read ratios next to the A/A drift: medians of about 1% or less, with single cells up to 16%.
+Hosted runners are shared virtual machines and their CPU model changes between runs. Read ratios next to the A/A drift: medians of about 1% or less, with single cells up to 16% in the two runs tabled below and 25% on the Xeon 8370C.
 
 ## Charts
 
@@ -53,7 +53,7 @@ python3 scripts/plot_bench.py    # needs matplotlib
 
 ![double: each operation, every CPU on its dispatch target](bench/double.png)
 
-**Dispatch picks a slow target on the Xeon 8370C.** It selects `AVX3_DL`, which on that machine takes more time than this library's own `AVX2` target in 44 of 64 cells (over 5% more), 1.37 times as long on geometric mean. The worst cell, `float` complex unordered at `N = 256`, takes 804 ns on `AVX3_DL`, 179 ns on `AVX2` and 344 ns on `SSE2`. On the Xeon 6975P-C, `AVX3_SPR` is ahead of `AVX2` on geometric mean (0.94 times as long). The cause has not been investigated.
+**Dispatch picks a slow target on the Xeon 8370C.** It selects `AVX3_DL`, which on that machine takes more time than this library's own `AVX2` target in 44 of 64 cells (over 5% more), 1.37 times as long on geometric mean. The worst cell, `float` complex unordered at `N = 256`, takes 804 ns on `AVX3_DL`, 179 ns on `AVX2` and 344 ns on `SSE2`. On the Xeon 6975P-C, `AVX3_SPR` is ahead of `AVX2` on geometric mean (0.94 times as long). The extra time is in the `float` finalize and preprocess step: its 16-lane path transposes with a scalar loop that Clang turns into gather and scatter instructions, and runs a generic 16-point DFT.
 
 ## Snapshot: 2026-12-22
 
@@ -107,5 +107,5 @@ Two CI runs of the same library code, Clang 21.1.8, on the CPUs the hosted runne
 
 - On x86-64 the result depends on the CPU. `float` on AVX2 is mostly ahead on the EPYC, but on the Xeon it falls behind at large `N`: at `N = 1048576` the `float` transforms run at 0.52–0.72 on `AVX3_SPR` and `AVX2`.
 - At `N = 64`, convolution is behind everywhere: 0.41–0.53 on x86-64 and 0.71–0.92 on ARM64.
-- On both ARM64 CPUs dynamic dispatch picks `SVE2_128`, which is slower than the `NEON` target on the same machine in all 64 cells of each run.
+- On both ARM64 CPUs dynamic dispatch picks `SVE2_128`, which is slower than the `NEON` target on the same machine in all 64 cells on Neoverse-N2 and 63 of 64 on Neoverse-V3 (the exception is `float` convolution at `N = 1048576`).
 - `float` on the SSE targets and `double` on x86-64 trail upstream at most sizes.

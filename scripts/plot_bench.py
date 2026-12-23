@@ -3,8 +3,9 @@
 
     python3 scripts/plot_bench.py [--data-dir docs/bench/data] [--out-dir docs/bench]
 
-<data-dir>/runs.csv lists the inputs (columns file, arch, cpu); each file is a
-results.csv written by scripts/bench_isa.py. Writes float.png and double.png
+<data-dir>/runs.csv lists the inputs (columns file, arch, cpu, dispatch: the
+target dynamic dispatch picks on that CPU); each file is a results.csv written
+by scripts/bench_isa.py. Writes float.png and double.png
 (each CPU on its dispatch target) and targets.png (each CPU, several targets).
 Drawing needs matplotlib.
 """
@@ -33,6 +34,7 @@ DOUBLE_PANELS = [
     ("Complex, ordered", ("f64", "complex", "ordered_fwd")),
     ("Complex, unordered", ("f64", "complex", "unordered_fwd")),
 ]
+OPERATIONS = [op for _, op in FLOAT_PANELS + DOUBLE_PANELS]
 # Drawn next to the dispatch target where a CPU ran them.
 COMPARED_TARGETS = ("AVX2", "NEON", "SSE2")
 
@@ -46,6 +48,7 @@ INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 class Run:
     arch: str
     cpu: str
+    dispatch: str
     rows: list[dict]
 
 
@@ -59,19 +62,43 @@ def _read(path: Path, required: tuple[str, ...]) -> list[dict]:
 
 
 def load_runs(data_dir: Path) -> list[Run]:
-    return [Run(r["arch"], r["cpu"], _read(data_dir / r["file"], COLUMNS))
-            for r in _read(data_dir / "runs.csv", ("file", "arch", "cpu"))]
+    return [Run(r["arch"], r["cpu"], r["dispatch"], _read(data_dir / r["file"], COLUMNS))
+            for r in _read(data_dir / "runs.csv", ("file", "arch", "cpu", "dispatch"))]
 
 
-def default_target(rows: list[dict]) -> str:
-    """The target dynamic dispatch picks: the benchmark runs targets best first."""
-    return rows[0]["target"]
-
-
-def shown_targets(rows: list[dict]) -> list[str]:
-    first = default_target(rows)
+def shown_targets(rows: list[dict], dispatch: str) -> list[str]:
     ran = {r["target"] for r in rows}
-    return [first] + [t for t in COMPARED_TARGETS if t in ran and t != first]
+    return [dispatch] + [t for t in COMPARED_TARGETS if t in ran and t != dispatch]
+
+
+def _is_ratio(text: str) -> bool:
+    try:
+        return 0.0 < float(text) < math.inf
+    except (TypeError, ValueError):
+        return False
+
+
+def validate(runs: list[Run]) -> None:
+    """Refuses data that would draw a wrong or mislabelled chart."""
+    if not runs:
+        raise ValueError("runs.csv lists no runs")
+    cpus = [(r.arch, r.cpu) for r in runs]
+    for arch, cpu in cpus:
+        if cpus.count((arch, cpu)) > 1:
+            raise ValueError(f"runs.csv lists two runs of {cpu} ({arch}); chart one at a time")
+    sizes = {r["n"] for run in runs for r in run.rows}
+    for run in runs:
+        for r in run.rows:
+            if not _is_ratio(r["speedup"]):
+                raise ValueError(f"{run.cpu}: speedup {r['speedup']!r} is not a positive number")
+        have = {(r["target"], r["dtype"], r["kind"], r["op"], r["n"]) for r in run.rows}
+        for target in shown_targets(run.rows, run.dispatch):
+            if not any(key[0] == target for key in have):
+                raise ValueError(f"{run.cpu}: no results for its dispatch target {target}")
+            for dtype, kind, op in OPERATIONS:
+                for n in sorted(sizes, key=int):
+                    if (target, dtype, kind, op, n) not in have:
+                        raise ValueError(f"{run.cpu}: {target} lacks {dtype} {kind} {op} N = {n}")
 
 
 def series(rows: list[dict], target: str, op: tuple[str, str, str]) -> dict[int, float]:
@@ -153,7 +180,7 @@ def _by_cpu(runs: list[Run], panels, title: str, path: Path) -> None:
     import matplotlib.pyplot as plt
 
     archs = list(dict.fromkeys(r.arch for r in runs))
-    lines = [[series(r.rows, default_target(r.rows), op) for r in runs] for _, op in panels]
+    lines = [[series(r.rows, r.dispatch, op) for r in runs] for _, op in panels]
     sizes = sorted({n for row in lines for values in row for n in values})
     limits = _limits([v for row in lines for values in row for v in values.values()])
     height = 2.1 * len(panels) + 2.3
@@ -171,9 +198,9 @@ def _by_cpu(runs: list[Run], panels, title: str, path: Path) -> None:
                 line = _draw(ax, sizes, lines[row][index], SERIES_STYLE[index])
                 if row == 0:
                     handles.append(line)
-                    labels.append(f"{run.cpu} · {default_target(run.rows)}")
+                    labels.append(f"{run.cpu} · {run.dispatch}")
         fig.legend(handles, labels, loc="upper left", frameon=False, fontsize=9, labelcolor=INK,
-                   bbox_to_anchor=(0.04 + 0.48 * col, 1 - 0.8 / height))
+                   bbox_to_anchor=(0.04 + col * 0.96 / len(archs), 1 - 0.8 / height))
     _finish(fig, height, title,
             "Upstream PFFFT time / HwyMyPFFFT time: above 1.00 HwyMyPFFFT is faster. "
             "x axis: size N.", path, top=1 - 1.9 / height, hspace=0.3, wspace=0.08)
@@ -185,7 +212,8 @@ def _by_target(runs: list[Run], path: Path) -> None:
 
     archs = list(dict.fromkeys(r.arch for r in runs))
     columns = [[r for r in runs if r.arch == arch] for arch in archs]
-    lines = {(r.cpu, t): geomean_series(r.rows, t) for r in runs for t in shown_targets(r.rows)}
+    lines = {(r.cpu, t): geomean_series(r.rows, t)
+             for r in runs for t in shown_targets(r.rows, r.dispatch)}
     sizes = sorted({n for values in lines.values() for n in values})
     limits = _limits([v for values in lines.values() for v in values.values()])
     rows = max(map(len, columns))
@@ -203,9 +231,9 @@ def _by_target(runs: list[Run], path: Path) -> None:
             ax.tick_params(labelbottom=row == len(column) - 1)
             ax.set_title(f"{run.cpu} · {run.arch}", fontsize=10.5, color=INK, loc="left", pad=20)
             handles, labels = [], []
-            for target in shown_targets(run.rows):
+            for target in shown_targets(run.rows, run.dispatch):
                 # Blue: what dispatch picks; aqua: SSE2; orange: the other one.
-                first = target == default_target(run.rows)
+                first = target == run.dispatch
                 slot = 0 if first else 2 if target == "SSE2" else 1
                 handles.append(_draw(ax, sizes, lines[run.cpu, target], SERIES_STYLE[slot]))
                 labels.append(f"{target} (dispatch)" if first else target)
@@ -223,13 +251,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", default=REPO / "docs" / "bench", type=Path)
     args = ap.parse_args(argv)
     try:
+        runs = load_runs(args.data_dir)
+        validate(runs)
+    except (OSError, ValueError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+    try:
         import matplotlib
     except ImportError:
         print("ERROR: drawing needs matplotlib (pip install matplotlib)", file=sys.stderr)
         return 1
     matplotlib.use("Agg")
 
-    runs = load_runs(args.data_dir)
     if len(runs) > len(SERIES_STYLE):
         print(f"ERROR: at most {len(SERIES_STYLE)} runs fit in one chart", file=sys.stderr)
         return 1
