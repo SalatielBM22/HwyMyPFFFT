@@ -19,9 +19,10 @@ extern "C" {
  * own buffer is used, one call at a time. Transforms are unscaled: backward
  * after forward multiplies by N.
  *
- * Functions returning int give a hwymypffft::Status value: 0 ok, 1 invalid
- * size, 2 null pointer, 5 incompatible spectrum, 6 allocation failed, 8 plan
- * busy (another thread holds the plan's buffer; the output was not written).
+ * Functions returning int give a hwymypffft::Status value: 0 ok, 2 null
+ * pointer, 8 plan busy (another thread holds the plan's buffer), 9 invalid
+ * direction. Nothing is written on an error. A null plan is reported before the
+ * direction, and the direction before a null buffer.
  *
  * Threads may share a plan. Pass your own `scratch` to rule out result 8.
  */
@@ -39,7 +40,7 @@ typedef enum hwymypffft_transform_kind {
   HWYMYPFFFT_COMPLEX = 1
 } hwymypffft_transform_kind;
 
-/* Returns NULL for an invalid size or on allocation failure. */
+/* Returns NULL for an invalid size or kind, or on allocation failure. */
 hwymypffft_plan_f32* hwymypffft_new_plan_f32(size_t n, hwymypffft_transform_kind kind);
 void hwymypffft_destroy_plan_f32(hwymypffft_plan_f32* plan);
 /* Spectrum in the SIMD-width-dependent internal layout, for zconvolve only. */
@@ -61,6 +62,7 @@ int hwymypffft_zconvolve_accumulate_f32(const hwymypffft_plan_f32* plan,
                                           float* out,
                                           float scale);
 
+/* The f64 functions follow the contracts of the f32 ones above. */
 hwymypffft_plan_f64* hwymypffft_new_plan_f64(size_t n, hwymypffft_transform_kind kind);
 void hwymypffft_destroy_plan_f64(hwymypffft_plan_f64* plan);
 int hwymypffft_transform_unordered_f64(const hwymypffft_plan_f64* plan,

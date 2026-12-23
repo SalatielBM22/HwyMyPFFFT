@@ -3,7 +3,9 @@
 //
 // Optional thin extern "C" ABI wrapper over hwymypffft::Plan<T>.
 
+#include <cstring>
 #include <new>
+#include <type_traits>
 
 #include "hwymypffft/c_api.h"
 #include "hwymypffft/plan.hpp"
@@ -16,13 +18,52 @@ struct hwymypffft_plan_f64 {
   hwymypffft::Plan<double> cpp_plan;
 };
 
+namespace {
+
+// A C caller can pass any integer as an enum. Reading such a value through the
+// enum type is undefined in C++, so the checks look at its representation.
+template <typename Enum>
+long long raw_value(const Enum& value) noexcept {
+  std::underlying_type_t<Enum> raw{};
+  std::memcpy(&raw, &value, sizeof raw);
+  return static_cast<long long>(raw);
+}
+
+bool to_kind(const hwymypffft_transform_kind& in, hwymypffft::TransformKind& out) noexcept {
+  switch (raw_value(in)) {
+    case HWYMYPFFFT_REAL:
+      out = hwymypffft::TransformKind::kReal;
+      return true;
+    case HWYMYPFFFT_COMPLEX:
+      out = hwymypffft::TransformKind::kComplex;
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool to_direction(const hwymypffft_direction& in, hwymypffft::Direction& out) noexcept {
+  switch (raw_value(in)) {
+    case HWYMYPFFFT_FORWARD:
+      out = hwymypffft::Direction::kForward;
+      return true;
+    case HWYMYPFFFT_BACKWARD:
+      out = hwymypffft::Direction::kBackward;
+      return true;
+    default:
+      return false;
+  }
+}
+
+}  // namespace
+
 extern "C" {
 
 hwymypffft_plan_f32* hwymypffft_new_plan_f32(size_t n, hwymypffft_transform_kind kind) {
+  hwymypffft::TransformKind cpp_kind{};
+  if (!to_kind(kind, cpp_kind)) return nullptr;
   auto* wrapper = new (std::nothrow) hwymypffft_plan_f32();
   if (!wrapper) return nullptr;
-  const auto cpp_kind = (kind == HWYMYPFFFT_REAL) ? hwymypffft::TransformKind::kReal
-                                                  : hwymypffft::TransformKind::kComplex;
   if (hwymypffft::Plan<float>::try_create(n, cpp_kind, wrapper->cpp_plan) !=
       hwymypffft::Status::kOk) {
     delete wrapper;
@@ -41,8 +82,10 @@ int hwymypffft_transform_unordered_f32(const hwymypffft_plan_f32* plan,
                                        float* scratch,
                                        hwymypffft_direction dir) {
   if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
-  const auto cpp_dir = (dir == HWYMYPFFFT_FORWARD) ? hwymypffft::Direction::kForward
-                                                   : hwymypffft::Direction::kBackward;
+  hwymypffft::Direction cpp_dir{};
+  if (!to_direction(dir, cpp_dir)) {
+    return static_cast<int>(hwymypffft::Status::kInvalidArgument);
+  }
   return static_cast<int>(plan->cpp_plan.transform_unordered(
       input, plan->cpp_plan.bind_spectrum(output), scratch, cpp_dir));
 }
@@ -53,8 +96,10 @@ int hwymypffft_transform_ordered_f32(const hwymypffft_plan_f32* plan,
                                      float* scratch,
                                      hwymypffft_direction dir) {
   if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
-  const auto cpp_dir = (dir == HWYMYPFFFT_FORWARD) ? hwymypffft::Direction::kForward
-                                                   : hwymypffft::Direction::kBackward;
+  hwymypffft::Direction cpp_dir{};
+  if (!to_direction(dir, cpp_dir)) {
+    return static_cast<int>(hwymypffft::Status::kInvalidArgument);
+  }
   return static_cast<int>(plan->cpp_plan.transform_ordered(input, output, scratch, cpp_dir));
 }
 
@@ -72,10 +117,10 @@ int hwymypffft_zconvolve_accumulate_f32(const hwymypffft_plan_f32* plan,
 }
 
 hwymypffft_plan_f64* hwymypffft_new_plan_f64(size_t n, hwymypffft_transform_kind kind) {
+  hwymypffft::TransformKind cpp_kind{};
+  if (!to_kind(kind, cpp_kind)) return nullptr;
   auto* wrapper = new (std::nothrow) hwymypffft_plan_f64();
   if (!wrapper) return nullptr;
-  const auto cpp_kind = (kind == HWYMYPFFFT_REAL) ? hwymypffft::TransformKind::kReal
-                                                  : hwymypffft::TransformKind::kComplex;
   if (hwymypffft::Plan<double>::try_create(n, cpp_kind, wrapper->cpp_plan) !=
       hwymypffft::Status::kOk) {
     delete wrapper;
@@ -94,8 +139,10 @@ int hwymypffft_transform_unordered_f64(const hwymypffft_plan_f64* plan,
                                        double* scratch,
                                        hwymypffft_direction dir) {
   if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
-  const auto cpp_dir = (dir == HWYMYPFFFT_FORWARD) ? hwymypffft::Direction::kForward
-                                                   : hwymypffft::Direction::kBackward;
+  hwymypffft::Direction cpp_dir{};
+  if (!to_direction(dir, cpp_dir)) {
+    return static_cast<int>(hwymypffft::Status::kInvalidArgument);
+  }
   return static_cast<int>(plan->cpp_plan.transform_unordered(
       input, plan->cpp_plan.bind_spectrum(output), scratch, cpp_dir));
 }
@@ -106,8 +153,10 @@ int hwymypffft_transform_ordered_f64(const hwymypffft_plan_f64* plan,
                                      double* scratch,
                                      hwymypffft_direction dir) {
   if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
-  const auto cpp_dir = (dir == HWYMYPFFFT_FORWARD) ? hwymypffft::Direction::kForward
-                                                   : hwymypffft::Direction::kBackward;
+  hwymypffft::Direction cpp_dir{};
+  if (!to_direction(dir, cpp_dir)) {
+    return static_cast<int>(hwymypffft::Status::kInvalidArgument);
+  }
   return static_cast<int>(plan->cpp_plan.transform_ordered(input, output, scratch, cpp_dir));
 }
 
