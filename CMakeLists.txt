@@ -128,7 +128,9 @@ if(HWYMYPFFFT_BUILD_PFFFT_COMPAT)
   )
   target_include_directories(hwymypffft_pffft PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(hwymypffft_pffft PUBLIC PFFFT_STATIC_DEFINE)
-  target_link_libraries(hwymypffft_pffft PUBLIC hwymypffft)
+  # PRIVATE: a program written for PFFFT keeps its own language standard and
+  # include path. It still links the library and what that one needs.
+  target_link_libraries(hwymypffft_pffft PRIVATE hwymypffft)
   hwymypffft_apply_compile_options(hwymypffft_pffft)
 endif()
 
@@ -281,7 +283,7 @@ if(HWYMYPFFFT_BUILD_TESTS)
     add_executable(hwymypffft_pffft_compat
       tests/test_pffft_compat.cpp tests/pffft/bad_enum.c)
     target_link_libraries(hwymypffft_pffft_compat
-      PRIVATE HwyMyPFFFT::pffft Threads::Threads)
+      PRIVATE HwyMyPFFFT::pffft HwyMyPFFFT::hwymypffft Threads::Threads)
     hwymypffft_apply_compile_options(hwymypffft_pffft_compat)
     add_test(NAME hwymypffft_pffft_compat COMMAND hwymypffft_pffft_compat)
   endif()

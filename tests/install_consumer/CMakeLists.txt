@@ -22,6 +22,9 @@ if(CONSUMER_PFFFT)
   if(NOT MSVC)
     target_link_libraries(consumer_pffft PRIVATE m)
   endif()
+  add_executable(consumer_pffft_cpp pffft.cpp)
+  target_link_libraries(consumer_pffft_cpp PRIVATE HwyMyPFFFT::pffft)
+  set_target_properties(consumer_pffft_cpp PROPERTIES CXX_STANDARD 14 CXX_EXTENSIONS OFF)
 endif()
 
 # A plugin or a language binding links the static library into a shared one.

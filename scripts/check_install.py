@@ -91,7 +91,8 @@ def main() -> int:
             print(f"FAIL: the consumer took Highway from {highway}, not from the package")
             return 1
         run(["cmake", "--build", build, "-j"])
-        names = ["consumer_cpp"] + ["consumer_c"] * c_api + ["consumer_pffft"] * compat
+        names = ["consumer_cpp"] + ["consumer_c"] * c_api
+        names += ["consumer_pffft", "consumer_pffft_cpp"] * compat
         for name in names:
             print(f"OK {name}: {run([build / name]).strip()}")
         print("OK consumer_shared: built")

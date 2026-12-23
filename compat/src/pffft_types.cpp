@@ -29,7 +29,7 @@ int next_power_of_two(int n) noexcept {
   return static_cast<int>(v + 1u);
 }
 
-int is_power_of_two(int n) noexcept { return n != 0 && (n & (n - 1)) == 0; }
+int is_power_of_two(int n) noexcept { return n > 0 && (n & (n - 1)) == 0; }
 
 }  // namespace
 

@@ -120,16 +120,16 @@ This installs the library, its headers, the license and the Highway it was built
 
 ## Replacing PFFFT
 
-Link `HwyMyPFFFT::pffft` in place of PFFFT. `pffft/pffft.h`, `pffft/pffft_double.h` and `pffft/pffft.hpp` are upstream's headers, unchanged, and upstream's own tests of them run against this library. They install under `include/hwymypffft/compat/`, so a PFFFT in the same prefix keeps its own. Both use the same symbol names: link one or the other into a binary.
+Link `HwyMyPFFFT::pffft` in place of PFFFT. `pffft/pffft.h`, `pffft/pffft_double.h` and `pffft/pffft.hpp` are upstream's headers, unchanged, and upstream's own tests of them run against this library. They install under `include/hwymypffft/compat/`, so a PFFFT in the same prefix keeps its own. Both use the same symbol names: link one or the other into a binary. The library is C++, so a CMake project written in C enables both (`LANGUAGES C CXX`).
 
 What differs:
 
-- Setups above 2^26 points are refused.
+- Sizes above 2^26 are refused. `pffft_is_valid_size` returns 0 for them; `pffft_nearest_transform_size` returns 2^26 looking down and 0 looking up.
 - There is nothing to tune: `pffft_tuning_t` is accepted and its thresholds ignored. The one SIMD variant is the Highway target, which `pffft_simd_arch()` names.
 - `pffft_simd_size()` is 4, but the unordered layout follows the real vector width. Do not exchange unordered spectra with a PFFFT build; ordered ones are the same.
 - Results agree with upstream's to rounding, not bit for bit.
 - Buffers need no alignment.
-- With `work == NULL`, arrays above 16 KiB use the setup's own buffer, and the stack only while another thread holds it.
+- With `work == NULL`, arrays above 16 KiB use the setup's own buffer, and the stack only while another thread holds it. Smaller ones take 16 to 18 KiB of stack whatever `N`, where upstream takes in proportion to `N`: on a thread with a small stack, pass `work`.
 
 ## Build options
 

@@ -70,12 +70,12 @@ void pffft_zconvolve(const PFFFT_Setup* setup, const float* dft_a, const float* 
 }
 
 int pffft_zconvert_zp(const PFFFT_Setup* setup, const float* in, float* out, float scaling) {
-  return setup != nullptr ? compat::zconvert_zp(setup->plan, in, out, scaling) : 1;
+  return setup != nullptr ? compat::zconvert_zp(setup->plan, in, out, scaling) : -1;
 }
 
 int pffft_zconvolve_zp(const PFFFT_Setup* setup, const float* dft_x, const float* dft_hzp,
                    float* dft_ab) {
-  return setup != nullptr ? compat::zconvolve_zp(setup->plan, dft_x, dft_hzp, dft_ab) : 1;
+  return setup != nullptr ? compat::zconvolve_zp(setup->plan, dft_x, dft_hzp, dft_ab) : -1;
 }
 
 int pffft_simd_size(void) { return compat::kSimdSize; }

@@ -151,13 +151,13 @@ void zconvolve_scale(const Plan<T>& plan, const T* a, const T* b, T* ab, T scale
                                            plan.bind_spectrum(ab), scale));
 }
 
-// The headers report these two as 0 on success, nonzero for a complex setup.
+// 0 on success and, as upstream, -1 for a setup they cannot use.
 template <typename T>
 int zconvert_zp(const Plan<T>& plan, const T* in, T* out, T scale) noexcept {
   return plan.zconvert_zero_phase(plan.bind_spectrum(in), plan.bind_spectrum(out), scale) ==
                  Status::kOk
              ? 0
-             : 1;
+             : -1;
 }
 
 template <typename T>
@@ -165,7 +165,7 @@ int zconvolve_zp(const Plan<T>& plan, const T* x, const T* zero_phase, T* out) n
   return plan.zconvolve_zero_phase(plan.bind_spectrum(x), plan.bind_spectrum(zero_phase),
                                    plan.bind_spectrum(out)) == Status::kOk
              ? 0
-             : 1;
+             : -1;
 }
 
 inline int min_fft_size(const pffft_transform_t& transform) noexcept {

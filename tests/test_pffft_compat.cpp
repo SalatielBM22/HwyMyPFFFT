@@ -4,11 +4,13 @@
 // What HwyMyPFFFT::pffft does differently from upstream PFFFT, or what
 // upstream's own tests (run against the same library) do not look at.
 
+#include <climits>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <latch>
 #include <thread>
 #include <vector>
 
@@ -55,6 +57,8 @@ void test_sizes() {
   check(pffft_nearest_transform_size(kLargest, PFFFT_REAL, 1) == kLargest, "largest size");
   check(pffft_nearest_transform_size(kLargest + 1, PFFFT_REAL, 0) == kLargest, "lower of too large");
   check(pffft_nearest_transform_size(kLargest + 1, PFFFT_REAL, 1) == 0, "nothing higher than 2^26");
+  // 2^5 * 3^3 * 5^7, a size upstream accepts.
+  check(pffft_is_valid_size(67500000, PFFFT_REAL) == 0, "no size above 2^26 is valid");
 }
 
 void test_names() {
@@ -91,6 +95,8 @@ void test_helpers() {
   pffft_aligned_free(nullptr);
   check(pffft_next_power_of_two(0) == 0 && pffft_next_power_of_two(1000) == 1024, "next_power_of_two");
   check(pffft_is_power_of_two(0) == 0 && pffftd_is_power_of_two(64) == 1, "is_power_of_two");
+  check(pffft_is_power_of_two(INT_MIN) == 0 && pffftd_is_power_of_two(-64) == 0,
+        "negative numbers are not powers of two");
 }
 
 // A null setup does nothing; values that name no kind or direction are tried
@@ -101,7 +107,13 @@ void test_bad_arguments() {
   pffft_transform(nullptr, x.data(), y.data(), nullptr, PFFFT_FORWARD);
   check(y == std::vector<float>(64, 7.0f), "output untouched");
   PFFFT_Setup* setup = pffft_new_setup(64, PFFFT_REAL);
-  check(pffft_zconvert_zp(nullptr, x.data(), y.data(), 1.0f) != 0, "zconvert_zp(NULL)");
+  check(pffft_zconvert_zp(nullptr, x.data(), y.data(), 1.0f) == -1, "zconvert_zp(NULL)");
+  check(pffft_zconvolve_zp(nullptr, x.data(), x.data(), y.data()) == -1, "zconvolve_zp(NULL)");
+  PFFFT_Setup* complex_setup = pffft_new_setup(32, PFFFT_COMPLEX);
+  check(pffft_zconvert_zp(complex_setup, x.data(), y.data(), 1.0f) == -1, "zconvert_zp, complex");
+  check(pffft_zconvolve_zp(complex_setup, x.data(), x.data(), y.data()) == -1,
+        "zconvolve_zp, complex");
+  pffft_destroy_setup(complex_setup);
   check(pffft_variant_in_use(nullptr) == nullptr, "variant_in_use(NULL)");
   PFFFT_Setup* tuned = pffft_new_setup_tuned(64, PFFFT_REAL, nullptr);
   check(tuned != nullptr, "tuning NULL is the default");
@@ -119,21 +131,29 @@ void test_shared_setup_without_work() {
   constexpr int kN = 8192;  // complex: 64 KiB of float
   constexpr std::size_t kLen = 2 * kN;
   PFFFT_Setup* setup = pffft_new_setup(kN, PFFFT_COMPLEX);
-  std::vector<float> x(kLen);
-  for (std::size_t i = 0; i < kLen; ++i) x[i] = std::sin(0.37f * static_cast<float>(i));
+  // A different signal per thread: a work area that two calls share would show.
+  constexpr int kThreads = 4;
   std::vector<float> work(kLen);
-  std::vector<float> expected(kLen);
-  pffft_transform(setup, x.data(), expected.data(), work.data(), PFFFT_FORWARD);
+  std::vector<std::vector<float>> x(kThreads, std::vector<float>(kLen));
+  std::vector<std::vector<float>> expected(kThreads, std::vector<float>(kLen));
+  for (int t = 0; t < kThreads; ++t) {
+    for (std::size_t i = 0; i < kLen; ++i) {
+      x[t][i] = std::sin(0.37f * static_cast<float>(i) + static_cast<float>(t));
+    }
+    pffft_transform(setup, x[t].data(), expected[t].data(), work.data(), PFFFT_FORWARD);
+  }
 
-  int wrong[4] = {0, 0, 0, 0};
+  int wrong[kThreads] = {0, 0, 0, 0};
+  std::latch start(kThreads);
   std::vector<std::thread> threads;
-  for (int t = 0; t < 4; ++t) {
+  for (int t = 0; t < kThreads; ++t) {
     threads.emplace_back([&, t] {
       std::vector<float> out(kLen);
+      start.arrive_and_wait();  // so that the calls overlap
       for (int i = 0; i < 400; ++i) {
         std::memset(out.data(), 0, kLen * sizeof(float));
-        pffft_transform(setup, x.data(), out.data(), nullptr, PFFFT_FORWARD);
-        if (out != expected) ++wrong[t];
+        pffft_transform(setup, x[t].data(), out.data(), nullptr, PFFFT_FORWARD);
+        if (out != expected[t]) ++wrong[t];
       }
     });
   }
