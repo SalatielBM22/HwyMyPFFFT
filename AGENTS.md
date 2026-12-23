@@ -1,26 +1,160 @@
-# AGENTS.md — HwyMyPFFFT Engineering Specification
+# HwyMyPFFFT Agent Guidelines
 
-## Project Identity & Scope
-- **Repository:** `SalatielBM22/HwyMyPFFFT`
-- **Nature:** **Direct port** (not clean-room) of [`marton78/pffft`](https://github.com/marton78/pffft) (commit `4d219e1fa29609b74b6026aa41b902b91d67db1c`) into modern **C++20** using **Google Highway (`hwy` 1.4.0)** as the sole SIMD backend.
-- **License:** BSD 3-Clause (preserve upstream PFFFT copyright headers in all ported files).
+Build commands, test procedures and conventions for this repository. It is a **direct port** (not a clean-room rewrite) of [`marton78/pffft`](https://github.com/marton78/pffft) at commit `4d219e1fa29609b74b6026aa41b902b91d67db1c` to C++20, with [Google Highway](https://github.com/google/highway) 1.4.0 as the only SIMD backend. BSD 3-Clause.
 
-## Mandatory Technical Invariants
+## Build Commands
 
-1. **Modular File Budget (Anti-God-File):**
-   - Never recreate upstream's 286 KB `pffft_priv_impl.h` monolith. Keep every header/source module focused (`150–400` LOC target; split if exceeding `600` LOC) under `include/hwymypffft/` and `src/kernels/*-inl.hpp`.
-2. **Google Highway 128-Bit Block & VLA Rules:**
-   - In AVX2/AVX-512, `hn::InterleaveLower` / `hn::InterleaveUpper` operate **within each 128-bit block**, not across the full vector. Use `hn::LoadInterleaved2` / `hn::StoreInterleaved2` for AoS↔SoA and explicit cross-block permutations (`InterleaveLowerBlocks`/`InterleaveUpperBlocks` in Highway 1.4.0 or 128-bit block decomposition) for `lanes x lanes` transposes.
-   - For Scalable Vector Extension targets (**ARM SVE/SVE2, RISC-V RVV**), `hn::Lanes(d)` is a **runtime value**, never `constexpr`. Never declare stack arrays sized with `hn::Lanes(d)`.
-3. **Small-$N$ Automatic Fallback:**
-   - A plan runs `W` lanes wide only when `N` is a multiple of `2W^2` (real) or `W^2` (complex). Otherwise `Plan<T>::try_create` must dispatch it narrower: to `hn::CappedTag<T, 8>` on targets with more than 8 lanes when `N` allows eight, and to `hn::CappedTag<T, 4>` otherwise (e.g., real `N = 32, 64` on AVX2/AVX-512). The rule lives in `src/width_policy.hpp`.
-   - On ARM64 the default build leaves out `SVE2_128`, `SVE2` and `SVE` (measured slower than NEON on 128-bit cores); see `src/target_policy.hpp` for the builds it does not apply to.
-4. **Real-Time Memory & Boundary Safety:**
-   - Zero heap allocations during `transform_unordered`, `transform_ordered`, `zconvolve_accumulate`, `zconvolve_no_accu`, and `reorder`.
-   - Never assume caller buffers are aligned beyond `alignof(T)`: use `hn::LoadU` / `hn::StoreU` on public input/output pointers, `HWY_RESTRICT` on non-overlapping pointers, and `hwy::AllocateAligned<T>` for internal twiddles/scratch.
-   - Never enable global `-ffast-math` (prevents `crtfastmath.o` linkage and preserves IEEE 754 semantics).
-5. **Verification & Benchmarking Discipline:**
-   - Gate all PRs/phases on `RelWithDebInfo` with `-DHWYMYPFFFT_ENABLE_SANITIZERS=ON` (ASan + UBSan) and `ctest`.
-   - Validate `float` against `marton78/pffft` (`SNR > 120 dB`, Parseval `< 1e-5`) and `double` against `scripts/oracle_mpmath.py` (`dps=50`, 169-bit over quantized input bytes).
-   - Gate hot loops with `scripts/audit_asm.py`: zero `vzeroupper`, calls and indirect branches inside loops; zero vector stack traffic except the entries in `scripts/spill_budget.json`. Never raise a budget entry without a stated reason and a measurement (see `docs/AUDIT.md`).
-   - Run single-process Fisher-Yates interleaved rounds with an independent-allocation A/A noise band and per-call tail percentiles (`p50`, `p99`, `p99.9`).
+```bash
+# Release, dynamic dispatch (the default)
+cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-rel -j
+
+# ASan + UBSan
+cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DHWYMYPFFFT_ENABLE_SANITIZERS=ON
+cmake --build build-asan -j
+
+# Static dispatch for AVX2. Without -maes -mpclmul Highway silently picks SSSE3.
+cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DHWYMYPFFFT_STATIC_DISPATCH=ON \
+  -DCMAKE_C_FLAGS="-march=x86-64-v3 -maes -mpclmul" \
+  -DCMAKE_CXX_FLAGS="-march=x86-64-v3 -maes -mpclmul"
+cmake --build build-static -j
+
+# Scalar target only
+cmake -S . -B build-scalar -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS=-DHWY_COMPILE_ONLY_SCALAR -DCMAKE_CXX_FLAGS=-DHWY_COMPILE_ONLY_SCALAR
+cmake --build build-scalar -j
+```
+
+Options: `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS`, `HWYMYPFFFT_BUILD_C_API` (all `ON`), `HWYMYPFFFT_ENABLE_SVE`, `HWYMYPFFFT_STATIC_DISPATCH`, `HWYMYPFFFT_ENABLE_SANITIZERS` (all `OFF`). The configure step downloads Highway and upstream PFFFT.
+
+## Test Commands
+
+```bash
+ctest --test-dir build-rel --output-on-failure
+
+# One test
+ctest --test-dir build-rel -R hwymypffft_parity --output-on-failure
+
+# With sanitizers
+ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+  ctest --test-dir build-asan --output-on-failure
+```
+
+| CTest name | What it checks |
+| :--- | :--- |
+| `hwymypffft_smoke` | public API basics |
+| `hwymypffft_parity` | results against upstream PFFFT, both precisions, mixed radix, unaligned buffers |
+| `hwymypffft_ergun` | algebraic identities (impulse, linearity, shift) and numerical stress inputs |
+| `hwymypffft_c_api` | the C wrapper's error contract, compiled as C |
+| `hwymypffft_contract_rt` | error order, no allocation in execution, run-time target switching |
+| `hwymypffft_widths` | kernels at 1, 2 and 4 lanes against upstream |
+| `hwymypffft_dispatch_policy` | the width rule and the ARM64 target list |
+| `hwymypffft_threads` | one plan shared by four threads, bit-identical results |
+| `hwymypffft_bench_isa` | the benchmark on every target the CPU has, with its SNR gate |
+
+Script checks:
+
+```bash
+python3 -m unittest discover -s scripts -p 'test_*.py'   # chart images are skipped without matplotlib
+python3 scripts/check_headers.py
+python3 scripts/sync_bench_docs.py --check
+python3 scripts/check_quickstart.py --highway build-rel/_deps/highway-src
+python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity   # needs mpmath
+```
+
+## Which check a change needs
+
+| Change | Required |
+| :--- | :--- |
+| Anything | `ctest` (release and ASan + UBSan) and the script checks |
+| Kernels, plan setup, twiddles, radix order, scaling | the mpmath oracle; `float` SNR above 120 dB and Parseval error below 1e-5 against upstream |
+| Kernels, compiler flags | the assembly audit on x86-64 AVX2 and ARM64 NEON |
+| Width or target policy | `hwymypffft_dispatch_policy` and `hwymypffft_widths`, plus a benchmark on a CPU with that width |
+| Anything that claims speed | an old-against-new benchmark on one host (below) |
+| README code blocks | `check_quickstart.py` |
+
+`float` is validated against upstream PFFFT and `double` against `scripts/oracle_mpmath.py` (50 digits, computed from the quantized input bytes). Do not judge `double` by another double-precision library.
+
+## Assembly audit
+
+```bash
+python3 scripts/audit_asm.py --archive build-rel/libhwymypffft.a \
+  --compile-commands build-rel/compile_commands.json \
+  --namespace "hwymypffft::N_AVX2::" --arch x86_64 --budget scripts/spill_budget.json
+
+python3 scripts/audit_asm.py --archive build-rel/libhwymypffft.a \
+  --compile-commands build-rel/compile_commands.json \
+  --namespace "hwymypffft::N_NEON::" --arch aarch64 --budget scripts/spill_budget.json
+```
+
+Inside loops: no `vzeroupper`, calls or indirect branches, and no vector stack traffic beyond `scripts/spill_budget.json`. **Never raise a budget entry without a stated reason and a measurement.** Moving a spill behind a pointer hides it from the audit and is not a fix. The counts in that file come from the Clang of the `ubuntu-26.04` image (21.1.8); older versions emit a few more and fail. Policy and blind spots: `docs/AUDIT.md`.
+
+## Targets and width
+
+- `W`-lane execution needs `N` to be a multiple of `2·W²` (real) or `W²` (complex). `src/width_policy.hpp` picks the native width, then eight lanes, then four. Change the rule there, not in kernels.
+- The ARM64 default build leaves out `SVE2_128`, `SVE2` and `SVE` (`src/target_policy.hpp`). Include that header before any Highway header in every translation unit that must agree with the library.
+- `InterleaveLower` / `InterleaveUpper` work inside 128-bit blocks. Use `LoadInterleaved2` / `StoreInterleaved2` for AoS↔SoA and explicit block permutations for transposes.
+- `Lanes(d)` is a run-time value on SVE and RVV: never size a stack array with it.
+
+## Benchmarking
+
+```bash
+python3 scripts/bench_isa.py --bench-bin build-rel/hwymypffft_bench --cpu 1   # to bench/out/isa/
+./build-rel/hwymypffft_bench --list-targets
+./build-rel/hwymypffft_bench --target NEON --sizes 1024,65536 --cpu 7
+```
+
+- Ratios are upstream time over ours. The library is interleaved with upstream in random order, with a second instance of itself as the A/A probe; per-call p50, p99 and p99.9 are recorded.
+- A ratio means little without the A/A drift of the same run, and hosted runners are noisy: hosts of one CPU model can differ by more than 25%. To judge a change, run old and new on the same machine.
+- Pin to a performance core on big.LITTLE parts.
+- Published numbers live in `docs/benchmarks/`. The tables between `BENCH_SYNC` markers are generated: run `scripts/sync_bench_docs.py`, do not edit them.
+- On `main`, the `Benchmarks` workflow commits `docs/benchmarks/ci/*` itself. Do not commit CI reports by hand, except to seed a new directory.
+- Adding a host: `docs/benchmarks/README.md`, "Measuring a machine".
+
+## Code Style Guidelines
+
+### Language and files
+
+- C++20, no extensions; the C wrapper's header must compile as C.
+- `include/hwymypffft/` public headers, `src/kernels/*-inl.hpp` per-target code, `tests/test_*.cpp`, `bench/`, `scripts/*.py`.
+- Keep a source file at 150–400 lines; split it above 600. Never recreate upstream's single large implementation header.
+- Every C or C++ file starts with the copyright lines that `scripts/check_headers.py` requires. Ported files keep the upstream authors.
+
+### Naming
+
+- Types `PascalCase` (`Plan`, `Status`), public methods `snake_case` (`try_create`, `transform_ordered`).
+- Enumerators and constants `kCamelCase` (`kForward`, `kMinTransformSize`).
+- Kernel functions `PascalCase` (`RunReorder`, `PassCplx8`).
+- Macros `HWYMYPFFFT_UPPER_CASE`; C symbols `hwymypffft_*` with an `_f32` / `_f64` suffix.
+
+### Includes and layout
+
+- Per-target headers use the `HWY_TARGET_TOGGLE` guard and live in `namespace hwymypffft::HWY_NAMESPACE`, with `namespace hn = hwy::HWY_NAMESPACE`.
+- Project includes are written from the repository root (`"src/width_policy.hpp"`, `"hwymypffft/plan.hpp"`).
+- Two-space indent, lines up to about 100 columns.
+
+### Errors and memory
+
+- Return `Status`; never throw. Check arguments before writing any output.
+- Allocate only in `Plan<T>::try_create`. No allocation in transforms, reorder or convolution.
+- Assume only `alignof(T)` for caller buffers: `LoadU` / `StoreU`, and `HWY_RESTRICT` where buffers cannot overlap.
+- No `-ffast-math`, `-Ofast` or `-funsafe-math-optimizations`.
+- No stubs or placeholder paths in library code.
+
+### Comments
+
+Say why, and what is not obvious from the code: the layout of a buffer, the reason for a limit, the measurement behind a choice. Name the upstream function a kernel ports.
+
+## Platform notes
+
+- **GCC with SVE enabled** (for example `-mcpu=native` on Neoverse) cannot compile the NEON targets, so such a build keeps the SVE ones.
+- **Android (Termux)** builds natively with Clang; pin benchmarks to a big core with `--cpu`.
+- **CI images** are pinned to `ubuntu-26.04` because the spill budget depends on the compiler version.
+
+## Git and pull requests
+
+- Conventional commit messages in English (`fix:`, `feat:`, `perf:`, `docs:`, `build:`, `test:`), with a body that says why.
+- No tool or AI attribution trailers.
+- A pull request states what was run and what was not, and adds a line to `CHANGELOG.md` for any change a user can see.

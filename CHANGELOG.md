@@ -1,0 +1,22 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No version has been released yet; the CMake project version is 0.1.0.
+
+## [Unreleased]
+
+### Added
+
+- Port of PFFFT (`4d219e1`) to C++20 on Google Highway: real and complex transforms in `float` and `double`, ordered and unordered spectra, spectral convolution, C wrapper.
+- Run-time dispatch across Highway targets, with a width that follows `N` (native, eight lanes, four lanes).
+- Benchmarks against upstream on every SIMD target, with generated tables and charts under `docs/benchmarks/`; runs on `main` publish their results.
+- Assembly audit of the hot loops, a 169-bit reference check and a copyright-header check.
+
+### Changed
+
+- The default ARM64 build no longer includes the `SVE2_128`, `SVE2` and `SVE` targets (`HWYMYPFFFT_ENABLE_SVE` restores them).
+
+### Fixed
+
+- A plan can be shared between threads; a busy internal buffer is reported as `Status::kPlanBusy`.
+- Argument errors are reported in a fixed order, and a failed `try_create` leaves the existing plan intact.
+- The scalar-only build compiles and passes the tests.
