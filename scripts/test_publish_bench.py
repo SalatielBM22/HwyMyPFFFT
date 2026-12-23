@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import publish_bench
 from test_sync_bench_docs import FIELDS, MARKED, manifest, rows
@@ -109,6 +110,53 @@ class Publish(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("newer", text)
         self.assertEqual(self.remote("rev-parse", "main"), published)
+
+    def seed_published(self, commit):
+        commit_file(self.seed, "docs/benchmarks/ci/x86-64/manifest.json",
+                    json.dumps(manifest(commit=commit)))
+        git(self.seed, "push", "-q", "origin", "main")
+
+    def test_a_short_hash_of_the_same_commit_is_not_newer(self):
+        self.seed_published(self.head[:7])
+        status, text = self.publish(self.head)
+        self.assertEqual(status, 0, text)
+        self.assertNotIn("newer", text)
+        self.assertIn("**1.25**", self.remote("show", "main:README.md"))
+
+    # A squash merge leaves the published manifest naming a commit main never had.
+    def test_a_published_commit_git_does_not_know_does_not_block(self):
+        self.seed_published("f" * 40)
+        status, text = self.publish(self.head)
+        self.assertEqual(status, 0, text)
+        self.assertIn("**1.25**", self.remote("show", "main:README.md"))
+
+    def test_reports_of_another_commit_or_empty_files_publish_nothing(self):
+        other = artifacts(self.tmp / "other", "b" * 40)
+        empty = artifacts(self.tmp / "empty", self.head)
+        (empty / "bench-x86-64" / "speedup.png").write_bytes(b"")
+        for art, word in ((other, "manifest.json"), (empty, "speedup.png")):
+            with self.subTest(word), contextlib.redirect_stderr(io.StringIO()) as err:
+                status = publish_bench.publish(repo=self.work, artifacts=art, commit=self.head,
+                                               run_id="7", pause=0)
+                self.assertEqual(status, 1)
+                self.assertIn(word, err.getvalue())
+                self.assertEqual(self.remote("rev-parse", "main"), self.head)
+
+    def test_a_fetch_that_fails_is_tried_again(self):
+        away = self.tmp / "away.git"
+        self.origin.rename(away)
+        with mock.patch.object(publish_bench.time, "sleep",
+                               lambda _: away.rename(self.origin) if away.exists() else None):
+            status, text = self.publish(self.head)
+        self.assertEqual(status, 0, text)
+        self.assertIn("**1.25**", self.remote("show", "main:README.md"))
+
+    def test_it_does_not_wait_after_the_last_attempt(self):
+        self.origin.rename(self.tmp / "gone.git")
+        with mock.patch.object(publish_bench.time, "sleep") as sleep:
+            status, _ = self.publish(self.head)
+        self.assertEqual(status, 1)
+        self.assertEqual(sleep.call_count, publish_bench.ATTEMPTS - 1)
 
     def test_an_incomplete_report_publishes_nothing(self):
         art = artifacts(self.tmp / "broken", self.head)

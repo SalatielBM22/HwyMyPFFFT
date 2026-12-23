@@ -68,6 +68,11 @@ class Manifest(unittest.TestCase):
         self.assertEqual(made["highway_sha"], "unknown")
         self.assertIsNone(made["dirty"])
 
+    def test_a_relative_build_directory_does_not_eat_words(self):
+        with mock.patch.dict("os.environ", {"PREFIX": ""}):
+            text = bench_manifest._redact("builder 1.0", Path("/nowhere/repo"), Path("build"))
+        self.assertEqual(text, "builder 1.0")
+
     def test_a_symlinked_prefix_is_still_redacted(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, real = Path(tmp) / "repo", Path(tmp) / "real"

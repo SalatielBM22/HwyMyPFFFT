@@ -29,6 +29,10 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
     return subprocess.run(["git", *args], cwd=repo, check=check, capture_output=True, text=True)
 
 
+def _is_ancestor(repo: Path, older: str, newer: str) -> bool:
+    return _git(repo, "merge-base", "--is-ancestor", older, newer, check=False).returncode == 0
+
+
 def superseded(repo: Path, commit: str) -> str | None:
     """The newer commit whose reports are already published, if there is one."""
     for arch in ARCHES:
@@ -36,8 +40,9 @@ def superseded(repo: Path, commit: str) -> str | None:
         if not path.is_file():
             continue
         published = json.loads(path.read_text(encoding="utf-8")).get("commit", "")
-        if published != commit and _git(repo, "merge-base", "--is-ancestor", commit, published,
-                                        check=False).returncode == 0:
+        # Newer means a strict descendant, however the two hashes are spelled. A
+        # commit git does not know (squash-merged, "unknown") cannot be newer.
+        if _is_ancestor(repo, commit, published) and not _is_ancestor(repo, published, commit):
             return published
     return None
 
@@ -55,35 +60,58 @@ def _stage(repo: Path, artifacts: Path) -> None:
     _git(repo, "add", "README.md", "docs/benchmarks")
 
 
+def _unusable(artifacts: Path, commit: str) -> list[str]:
+    """Files that are missing or empty, else manifests that name another commit."""
+    paths = [artifacts / f"bench-{arch}" / name for arch in ARCHES for name in FILES]
+    bad = [str(p.relative_to(artifacts)) for p in paths
+           if not p.is_file() or p.stat().st_size == 0]
+    if bad:
+        return bad
+    for path in (p for p in paths if p.name == "manifest.json"):
+        timed = json.loads(path.read_text(encoding="utf-8")).get("commit")
+        if timed != commit:
+            bad.append(f"{path.relative_to(artifacts)} (commit {timed})")
+    return bad
+
+
+def _attempt(repo: Path, artifacts: Path, commit: str, message: str, before_push) -> str | None:
+    """One try. Returns what went wrong if another try is worth it, else None."""
+    fetch = _git(repo, "fetch", "origin", "main", check=False)
+    if fetch.returncode != 0:
+        return fetch.stderr
+    _git(repo, "reset", "--hard", "origin/main")
+    newer = superseded(repo, commit)
+    if newer:
+        print(f"main already has the reports of the newer commit {newer[:7]}; nothing to do")
+        return None
+    _stage(repo, artifacts)
+    if _git(repo, "diff", "--cached", "--quiet", check=False).returncode == 0:
+        print("the reports are already published")
+        return None
+    _git(repo, "commit", "-m", message)
+    before_push()
+    push = _git(repo, "push", "origin", "HEAD:main", check=False)
+    if push.returncode != 0:
+        return push.stderr
+    print(f"published: {message}")
+    return None
+
+
 def publish(*, repo: Path, artifacts: Path, commit: str, run_id: str, pause: float = 10.0,
             before_push=lambda: None) -> int:
-    missing = [f"bench-{arch}/{name}" for arch in ARCHES for name in FILES
-               if not (artifacts / f"bench-{arch}" / name).is_file()]
-    if missing:
-        print(f"ERROR: incomplete reports, nothing published: {', '.join(missing)}",
-              file=sys.stderr)
+    bad = _unusable(artifacts, commit)
+    if bad:
+        print(f"ERROR: unusable reports, nothing published: {', '.join(bad)}", file=sys.stderr)
         return 1
     message = f"docs(benchmarks): results of run {run_id} for {commit[:7]} [skip ci]"
     for attempt in range(1, ATTEMPTS + 1):
-        _git(repo, "fetch", "origin", "main")
-        _git(repo, "reset", "--hard", "origin/main")
-        newer = superseded(repo, commit)
-        if newer:
-            print(f"main already has the reports of the newer commit {newer[:7]}; nothing to do")
+        error = _attempt(repo, artifacts, commit, message, before_push)
+        if error is None:
             return 0
-        _stage(repo, artifacts)
-        if _git(repo, "diff", "--cached", "--quiet", check=False).returncode == 0:
-            print("the reports are already published")
-            return 0
-        _git(repo, "commit", "-m", message)
-        before_push()
-        push = _git(repo, "push", "origin", "HEAD:main", check=False)
-        if push.returncode == 0:
-            print(f"published: {message}")
-            return 0
-        print(f"attempt {attempt} could not push:\n{push.stderr}", file=sys.stderr)
-        time.sleep(pause * attempt)
-    print(f"ERROR: could not push after {ATTEMPTS} attempts", file=sys.stderr)
+        print(f"attempt {attempt} failed:\n{error}", file=sys.stderr)
+        if attempt < ATTEMPTS:
+            time.sleep(pause * attempt)
+    print(f"ERROR: could not publish after {ATTEMPTS} attempts", file=sys.stderr)
     return 1
 
 

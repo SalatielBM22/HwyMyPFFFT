@@ -43,9 +43,13 @@ def _redact(text: str, repo: Path, build_dir: Path) -> str:
     roots = [(str(build_dir), "<BUILD>"), (str(repo), "<REPO>"),
              (str(Path.home()), "<HOME>"), (os.environ.get("PREFIX", ""), "<PREFIX>")]
     for path, token in roots:
-        if len(path) > 1:
-            # A tool may print the path behind a symlink as well as the given one.
-            for spelling in (str(Path(path).resolve()), path):
+        if not path:
+            continue
+        # A tool may print the path behind a symlink as well as the given one. A
+        # relative one is matched only once resolved: "build" is also a word.
+        spellings = {str(Path(path).resolve())} | ({path} if os.path.isabs(path) else set())
+        for spelling in sorted(spellings, key=len, reverse=True):
+            if len(spelling) > 1:
                 text = text.replace(spelling, token)
     return text
 

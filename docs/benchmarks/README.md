@@ -86,12 +86,12 @@ python3 scripts/sync_bench_docs.py
 
 Pin with `--cpu` to a performance core on big.LITTLE parts. Without `--out-dir` the report goes to `bench/out/isa/`, which git ignores, as it does the per-target CSV files.
 
-One target, or a few sizes: `hwymypffft_bench --list-targets`, then `--target NAME --sizes 1024,65536`. Run by hand like this, the binary has its own, longer defaults (31 rounds, 2500 samples, up to `N = 65536`).
+One target, or a few sizes: `hwymypffft_bench --list-targets`, then `--target NAME --sizes 1024,65536`. Run by hand like this, the binary has its own, longer defaults (31 rounds, 2500 samples, up to `N = 65536`, 16384 for `double`).
 
 ## Method
 
 - One process links both libraries and interleaves them in Fisher-Yates random order. A second instance of this library, with its own buffers, is the A/A noise probe.
-- `bench_isa.py` times eight sizes, `N = 64 … 1048576` in steps of four, with 15 rounds and 200 per-call samples per cell.
+- `bench_isa.py` times eight sizes, `N = 64 … 1048576`, each four times the previous, with 15 rounds and 200 per-call samples per cell.
 - The library holds several Highway targets and each one the CPU runs is forced in turn. Upstream dispatches on its own, so each target is compared with the closest upstream variant:
 
 | Target of this library | Upstream variant |

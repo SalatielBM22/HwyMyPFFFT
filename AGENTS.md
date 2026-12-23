@@ -75,7 +75,7 @@ python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity
 | Anything that claims speed | an old-against-new benchmark on one host (below) |
 | README code blocks | `check_quickstart.py` |
 
-`hwymypffft_parity` compares both precisions with upstream (`float` SNR above 120 dB, `double` above 290 dB). The reference for accuracy is the 50-digit oracle, `scripts/verify_oracle_mpmath.py`, which works from the quantized input bytes: do not settle a `double` question with another double-precision library. The oracle covers complex transforms in both directions and real forward, `N = 32 … 256`; real backward and larger sizes rest on the parity and round-trip tests.
+`hwymypffft_parity` compares both precisions with upstream (`float` SNR above 120 dB, `double` above 290 dB). The reference for accuracy is the 50-digit oracle, `scripts/verify_oracle_mpmath.py`, which works from the quantized input bytes: do not settle a `double` question with another double-precision library. The oracle covers complex transforms in both directions and real forward, at `N` = 32, 64, 96, 128, 160 and 256; real backward and larger sizes rest on the parity and round-trip tests.
 
 ## Assembly audit
 
