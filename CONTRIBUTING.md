@@ -17,3 +17,5 @@ Issues and pull requests are welcome.
 5. In the description, say what you ran, on which CPU and compiler, and what you did not check.
 
 For a speed claim, include both sides measured on the same machine, with the A/A drift.
+
+Runs on `main` commit new benchmark tables. A branch that changes `scripts/sync_bench_docs.py` or adds a report under `docs/benchmarks/` can therefore fall behind: rebase it on `main` and run `python3 scripts/sync_bench_docs.py` again before merging.
