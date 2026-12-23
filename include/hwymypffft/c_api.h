@@ -63,6 +63,22 @@ int hwymypffft_zconvolve_accumulate_f32(const hwymypffft_plan_f32* plan,
                                           const float* dft_b,
                                           float* out,
                                           float scale);
+/* out = scale * dft_a * dft_b: overwrites out instead of adding to it. */
+int hwymypffft_zconvolve_no_accu_f32(const hwymypffft_plan_f32* plan,
+                                       const float* dft_a,
+                                       const float* dft_b,
+                                       float* out,
+                                       float scale);
+/*
+ * Converts a spectrum between the two layouts, without transforming: forward goes
+ * from unordered to ordered, backward the other way. output may be input (same
+ * pointer); partial overlap is not supported. Takes no scratch: in place above
+ * 16 KiB it uses the plan's buffer and can return 8.
+ */
+int hwymypffft_reorder_f32(const hwymypffft_plan_f32* plan,
+                             const float* input,
+                             float* output,
+                             hwymypffft_direction dir);
 
 /* The f64 functions follow the contracts of the f32 ones above. */
 hwymypffft_plan_f64* hwymypffft_new_plan_f64(size_t n, hwymypffft_transform_kind kind);
@@ -82,6 +98,15 @@ int hwymypffft_zconvolve_accumulate_f64(const hwymypffft_plan_f64* plan,
                                           const double* dft_b,
                                           double* out,
                                           double scale);
+int hwymypffft_zconvolve_no_accu_f64(const hwymypffft_plan_f64* plan,
+                                       const double* dft_a,
+                                       const double* dft_b,
+                                       double* out,
+                                       double scale);
+int hwymypffft_reorder_f64(const hwymypffft_plan_f64* plan,
+                             const double* input,
+                             double* output,
+                             hwymypffft_direction dir);
 
 #ifdef __cplusplus
 }

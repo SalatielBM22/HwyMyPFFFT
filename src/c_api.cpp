@@ -116,6 +116,32 @@ int hwymypffft_zconvolve_accumulate_f32(const hwymypffft_plan_f32* plan,
       scale));
 }
 
+int hwymypffft_zconvolve_no_accu_f32(const hwymypffft_plan_f32* plan,
+                                     const float* dft_a,
+                                     const float* dft_b,
+                                     float* out,
+                                     float scale) {
+  if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
+  return static_cast<int>(plan->cpp_plan.zconvolve_no_accu(
+      plan->cpp_plan.bind_spectrum(dft_a),
+      plan->cpp_plan.bind_spectrum(dft_b),
+      plan->cpp_plan.bind_spectrum(out),
+      scale));
+}
+
+int hwymypffft_reorder_f32(const hwymypffft_plan_f32* plan,
+                           const float* input,
+                           float* output,
+                           hwymypffft_direction dir) {
+  if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
+  hwymypffft::Direction cpp_dir{};
+  if (!to_direction(dir, cpp_dir)) {
+    return static_cast<int>(hwymypffft::Status::kInvalidArgument);
+  }
+  return static_cast<int>(
+      plan->cpp_plan.reorder(plan->cpp_plan.bind_spectrum(input), output, cpp_dir));
+}
+
 hwymypffft_plan_f64* hwymypffft_new_plan_f64(size_t n, hwymypffft_transform_kind kind) {
   hwymypffft::TransformKind cpp_kind{};
   if (!to_kind(kind, cpp_kind)) return nullptr;
@@ -171,6 +197,32 @@ int hwymypffft_zconvolve_accumulate_f64(const hwymypffft_plan_f64* plan,
       plan->cpp_plan.bind_spectrum(dft_b),
       plan->cpp_plan.bind_spectrum(out),
       scale));
+}
+
+int hwymypffft_zconvolve_no_accu_f64(const hwymypffft_plan_f64* plan,
+                                     const double* dft_a,
+                                     const double* dft_b,
+                                     double* out,
+                                     double scale) {
+  if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
+  return static_cast<int>(plan->cpp_plan.zconvolve_no_accu(
+      plan->cpp_plan.bind_spectrum(dft_a),
+      plan->cpp_plan.bind_spectrum(dft_b),
+      plan->cpp_plan.bind_spectrum(out),
+      scale));
+}
+
+int hwymypffft_reorder_f64(const hwymypffft_plan_f64* plan,
+                           const double* input,
+                           double* output,
+                           hwymypffft_direction dir) {
+  if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
+  hwymypffft::Direction cpp_dir{};
+  if (!to_direction(dir, cpp_dir)) {
+    return static_cast<int>(hwymypffft::Status::kInvalidArgument);
+  }
+  return static_cast<int>(
+      plan->cpp_plan.reorder(plan->cpp_plan.bind_spectrum(input), output, cpp_dir));
 }
 
 }  // extern "C"
