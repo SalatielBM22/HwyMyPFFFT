@@ -111,18 +111,12 @@ HWY_INLINE void RealFinalizeBlock(D d,
 
   T* tr = tile_scratch;
   T* ti = tile_scratch + w * w;
-  for (std::size_t c = 0; c < w; ++c) {
-    tr[c * w + 0u] = in0_ptr[c];
-    ti[c * w + 0u] = in1_ptr[c];
-  }
-  for (std::size_t j = 1u; j < w; ++j) {
-    const T* sr = in_rest + (2u * (j - 1u)) * w;
-    const T* si = in_rest + (2u * (j - 1u) + 1u) * w;
-    for (std::size_t c = 0; c < w; ++c) {
-      tr[c * w + j] = sr[c];
-      ti[c * w + j] = si[c];
-    }
-  }
+  TransposeByOctets(
+      d, w, [&](std::size_t j) { return j == 0u ? in0_ptr : in_rest + (2u * (j - 1u)) * w; },
+      [&](std::size_t c) { return tr + c * w; });
+  TransposeByOctets(
+      d, w, [&](std::size_t j) { return j == 0u ? in1_ptr : in_rest + (2u * j - 1u) * w; },
+      [&](std::size_t c) { return ti + c * w; });
   for (std::size_t c = 1u; c < w; ++c) {
     auto rc = VLoad(d, tr, c), ic = VLoad(d, ti, c);
     ComplexMul(d, rc, ic, VLoad(d, eb_ptr, 2u * (c - 1u)),
@@ -311,16 +305,15 @@ HWY_INLINE void RealPreprocessBlock(D d,
                    VLoad(d, eb_ptr, 2u * (c - 1u) + 1u), rc, ic);
     VStore(rc, d, tr, c); VStore(ic, d, ti, c);
   }
-  std::size_t o = 0u;
-  for (std::size_t j = first ? 1u : 0u; j < w; ++j) {
-    T* dst_r = out_block + o * w;
-    T* dst_i = out_block + (o + 1u) * w;
-    for (std::size_t c = 0; c < w; ++c) {
-      dst_r[c] = tr[c * w + j];
-      dst_i[c] = ti[c * w + j];
-    }
-    o += 2u;
-  }
+  // The first block has no row 0 in the output: it goes to a spare row instead.
+  HWY_ALIGN T spare[hn::MaxLanes(D{})];
+  const std::size_t skip = first ? 1u : 0u;
+  TransposeByOctets(d, w, [&](std::size_t c) { return tr + c * w; }, [&](std::size_t j) {
+    return j < skip ? spare : out_block + (2u * (j - skip)) * w;
+  });
+  TransposeByOctets(d, w, [&](std::size_t c) { return ti + c * w; }, [&](std::size_t j) {
+    return j < skip ? spare : out_block + (2u * (j - skip) + 1u) * w;
+  });
 }
 
 template <class D, typename T = hn::TFromD<D>>
