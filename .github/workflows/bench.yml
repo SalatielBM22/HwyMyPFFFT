@@ -4,8 +4,10 @@ name: Benchmarks
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +15,8 @@ permissions:
 
 concurrency:
   group: bench-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main publishes its results, so only pull request runs are cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CC: clang
@@ -23,7 +26,7 @@ jobs:
   multi-isa:
     # Times every Highway target the runner's CPU offers against upstream PFFFT.
     # Fails on a wrong result or a wrong target, never on speed: hosted runners
-    # are too noisy to gate on timings. See docs/BENCHMARKS.md.
+    # are too noisy to gate on timings. See docs/benchmarks/README.md.
     name: Multi-ISA (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -44,7 +47,7 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build clang
+          sudo apt-get install -y --no-install-recommends ninja-build clang python3-matplotlib
 
       - name: Log host CPU and toolchain
         run: |
@@ -72,11 +75,19 @@ jobs:
           if grep -qwE 'SVE|SVE2|SVE2_128' <<<"$targets"; then exit 1; fi
 
       - name: Benchmark every runnable target
+        env:
+          BENCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          # The ARM64 build above adds SVE, so the default build says what dispatch picks.
+          DEFAULT_BUILD: ${{ matrix.arch == 'arm64' && '--default-bench-bin build-default/hwymypffft_bench' || '' }}
         run: |
           python3 scripts/bench_isa.py \
             --bench-bin build-bench/hwymypffft_bench \
             --out-dir bench-results \
-            --cpu 1
+            --label ${{ matrix.arch }} \
+            --cpu 1 $DEFAULT_BUILD
+
+      - name: Draw the charts
+        run: python3 scripts/plot_bench.py bench-results
 
       - name: Publish the report
         if: always()
@@ -92,3 +103,59 @@ jobs:
           name: bench-${{ matrix.arch }}
           path: bench-results/
           if-no-files-found: ignore
+
+  publish:
+    # Commits the reports of a run on main to docs/benchmarks/ci and refreshes
+    # the tables. "[skip ci]" keeps that commit from starting another run.
+    name: Publish results
+    needs: multi-isa
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    concurrency:
+      group: bench-publish
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download the reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bench-*
+          path: ${{ runner.temp }}/bench
+
+      - name: Update docs/benchmarks/ci and the tables
+        run: |
+          for arch in x86-64 arm64; do
+            src="$RUNNER_TEMP/bench/bench-$arch"
+            dst="docs/benchmarks/ci/$arch"
+            mkdir -p "$dst"
+            for file in results.csv manifest.json summary.md speedup.png throughput.png targets.png; do
+              cp "$src/$file" "$dst/"
+            done
+          done
+          python3 scripts/sync_bench_docs.py
+          python3 scripts/sync_bench_docs.py --check
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md docs/benchmarks
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            exit 0
+          fi
+          git commit -m "docs(benchmarks): results of run ${GITHUB_RUN_ID} for ${GITHUB_SHA::7} [skip ci]"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push attempt ${attempt} failed."
+            sleep 10
+          done
+          exit 1

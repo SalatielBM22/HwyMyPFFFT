@@ -1,7 +1,10 @@
 """Tests for the per-target benchmark: report rendering and, when BENCH_BIN
 names a built hwymypffft_bench, its target selection (CTest sets it)."""
 
+import contextlib
 import csv
+import io
+import json
 import os
 import subprocess
 import tempfile
@@ -70,6 +73,26 @@ class BenchBinary(unittest.TestCase):
                 self.assertEqual({r["target"] for r in rows}, {target})
                 self.assertEqual({r["n"] for r in rows}, {"128", "16384"})
                 self.assertTrue(all(r["ref_variant"] for r in rows))
+
+    def test_a_run_leaves_results_summary_and_manifest_together(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with contextlib.redirect_stdout(io.StringIO()):
+                status = bench_isa.main(["--bench-bin", BENCH_BIN, "--out-dir", tmp,
+                                         "--label", "x", "--sizes", "128", "--rounds", "3",
+                                         "--rt-samples", "10"])
+            self.assertEqual(status, 0)
+            made = sorted(p.name for p in Path(tmp).iterdir())
+            meta = json.loads((Path(tmp) / "manifest.json").read_text())
+        self.assertLessEqual({"results.csv", "summary.md", "manifest.json"}, set(made))
+        self.assertEqual((meta["label"], meta["sizes"], meta["rounds"]), ("x", [128], 3))
+        self.assertIn(meta["dispatch_target"], meta["targets"])
+
+    # The manifest takes the first listed target for the one dispatch picks.
+    def test_the_first_listed_target_is_the_one_dispatch_picks(self):
+        first = self.run_bench("--list-targets").stdout.split()[0]
+        run = self.run_bench("--sizes", "128", "--rounds", "3", "--rt-samples", "10")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(f"target={first} |", run.stdout)
 
     def test_unknown_target_is_refused(self):
         run = self.run_bench("--target", "NOT_A_TARGET", "--sizes", "128")

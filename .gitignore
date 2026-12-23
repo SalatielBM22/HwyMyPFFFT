@@ -29,5 +29,6 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# Local per-target benchmark runs
-/bench/out/isa/
+# Local benchmark runs, and the per-target CSV files of a report directory
+/bench/out/
+/docs/benchmarks/*/*/[A-Z]*.csv

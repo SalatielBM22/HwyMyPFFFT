@@ -1,29 +1,30 @@
 #!/usr/bin/env python3
-"""Benchmark every SIMD target this CPU runs and write one report.
+"""Benchmark every SIMD target this CPU runs and write one report directory.
 
 hwymypffft_bench forces each Highway target in turn, against the upstream PFFFT
-variant of the same width. The exit status is non-zero only when a run fails
-(numerical gate, wrong target): timings are reported, never judged, because
-hosted runners are too noisy for that.
+variant of the same width. Writes one CSV per target, results.csv, summary.md
+and manifest.json. The exit status is non-zero only when a run fails (numerical
+gate, wrong target): timings are reported, never judged, because hosted runners
+are too noisy for that.
 """
 
 import argparse
 import csv
+import json
 import platform
 import statistics
 import subprocess
 import sys
 from pathlib import Path
 
+import bench_manifest
 
-def cpu_model() -> str:
-    try:
-        out = subprocess.run(["lscpu"], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return platform.processor() or "unknown CPU"
-    names = [line.split(":", 1)[1].strip() for line in out.splitlines()
-             if line.startswith("Model name:")]
-    return " + ".join(names) or "unknown CPU"
+REPO = Path(__file__).resolve().parent.parent
+
+
+def list_targets(bench_bin: str) -> list[str]:
+    """Best first: the first one is what dynamic dispatch picks."""
+    return subprocess.check_output([bench_bin, "--list-targets"], text=True).split()
 
 
 def render_report(rows: list[dict], targets: list[str], host: str) -> str:
@@ -60,7 +61,7 @@ def render_report(rows: list[dict], targets: list[str], host: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--bench-bin", required=True)
     ap.add_argument("--out-dir", default="bench/out/isa")
@@ -68,11 +69,16 @@ def main() -> int:
     ap.add_argument("--rounds", type=int, default=15)
     ap.add_argument("--rt-samples", type=int, default=200)
     ap.add_argument("--cpu", type=int, default=-1, help="pin to this CPU")
-    args = ap.parse_args()
+    ap.add_argument("--label", default=platform.machine(), help="name recorded in the manifest")
+    ap.add_argument("--build-dir", help="CMake build tree (default: where --bench-bin is)")
+    ap.add_argument("--default-bench-bin",
+                    help="benchmark of the default build, when --bench-bin has other options: "
+                         "its first target is the one recorded as dispatch target")
+    args = ap.parse_args(argv)
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    targets = subprocess.check_output([args.bench_bin, "--list-targets"], text=True).split()
+    targets = list_targets(args.bench_bin)
     if not targets:
         print("ERROR: the benchmark lists no runnable target", file=sys.stderr)
         return 1
@@ -98,7 +104,16 @@ def main() -> int:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
-    report = render_report(rows, targets, f"{platform.machine()}, {cpu_model()}")
+    default_targets = (list_targets(args.default_bench_bin) if args.default_bench_bin
+                       else targets)
+    manifest = bench_manifest.build_manifest(
+        repo=REPO, build_dir=Path(args.build_dir or Path(args.bench_bin).parent),
+        label=args.label, cpu_pinned=args.cpu, rounds=args.rounds, rt_samples=args.rt_samples,
+        sizes=[int(n) for n in args.sizes.split(",")], targets=targets,
+        dispatch_target=default_targets[0])
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    report = render_report(rows, targets,
+                           f"{platform.machine()}, {manifest['cpu_model']}")
     if failed:
         report += "\n**FAILED:** " + ", ".join(failed) + "\n"
     (out_dir / "summary.md").write_text(report)

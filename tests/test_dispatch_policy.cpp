@@ -75,7 +75,8 @@ bool check_widths(const Case (&cases)[Count], const char* type) {
 }
 
 // At 128 bits the SVE2 kernels took 12-14% longer than the NEON ones
-// (docs/BENCHMARKS.md), so the default build does not dispatch to SVE there.
+// (docs/benchmarks/snapshots/2026-12-23/README.md), so the default build does not
+// dispatch to SVE there.
 // Builds that src/target_policy.hpp leaves alone are not held to that.
 bool check_arm_target() {
 #if !defined(HWYMYPFFFT_SVE_LEFT_OUT)
