@@ -14,7 +14,7 @@ The runs predate the eight-lane tier and the default without `SVE2_128`: the AVX
 
 ## Tables
 
-Each cell is the lowest and highest ratio over `N = 256 … 1048576`. The first column of each table is the target dynamic dispatch picks on that CPU. `AVX3_DL` and `AVX3` are in the CSV files but not in the tables; the ends of their ranges are within 0.19 (EPYC 9V74) and 0.08 (Xeon) of the dispatch target's. A second EPYC 7763 note: three other hosts of that model measured `float` complex at 1.09–1.23 on the same code where this one has 0.89–0.93 ([run 51250039024](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51250039024)).
+Each cell is the lowest and highest ratio over `N = 256 … 1048576`. The first column of each table is the target dynamic dispatch picks on that CPU. `AVX3_DL` and `AVX3` are in the CSV files but not in the tables; the ends of their ranges are within 0.19 (EPYC 9V74) and 0.08 (Xeon) of the dispatch target's. The EPYC 7763 run tabled here has `float` complex on `AVX2` at 0.89 (ordered) and 0.93 (unordered), geometric mean over `N = 64 … 65536`; three other 7763 hosts measured 1.09–1.13 and 1.18–1.23 with the same code ([run 51250039024](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51250039024)).
 
 ### x86-64
 

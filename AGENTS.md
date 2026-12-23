@@ -49,7 +49,7 @@ ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
 | `hwymypffft_ergun` | algebraic identities (impulse, linearity, shift) and numerical stress inputs |
 | `hwymypffft_c_api` | the C wrapper's error contract, compiled as C |
 | `hwymypffft_contract_rt` | error order, no allocation in execution, run-time target switching |
-| `hwymypffft_widths` | kernels at 1, 2 and 4 lanes against upstream |
+| `hwymypffft_widths` | every kernel width the target has, from 1 lane up, against upstream; whole-line radix-4 stores |
 | `hwymypffft_dispatch_policy` | the width rule and the ARM64 target list |
 | `hwymypffft_threads` | one plan shared by four threads, bit-identical results |
 | `hwymypffft_bench_isa` | the benchmark on every target the CPU has, with its SNR gate |
@@ -75,7 +75,7 @@ python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity
 | Anything that claims speed | an old-against-new benchmark on one host (below) |
 | README code blocks | `check_quickstart.py` |
 
-`float` is validated against upstream PFFFT and `double` against `scripts/oracle_mpmath.py` (50 digits, computed from the quantized input bytes). Do not judge `double` by another double-precision library.
+`hwymypffft_parity` compares both precisions with upstream (`float` SNR above 120 dB, `double` above 290 dB). The reference for accuracy is the 50-digit oracle, `scripts/verify_oracle_mpmath.py`, which works from the quantized input bytes: do not settle a `double` question with another double-precision library. The oracle covers complex transforms in both directions and real forward, `N = 32 … 256`; real backward and larger sizes rest on the parity and round-trip tests.
 
 ## Assembly audit
 
@@ -89,7 +89,7 @@ python3 scripts/audit_asm.py --archive build-rel/libhwymypffft.a \
   --namespace "hwymypffft::N_NEON::" --arch aarch64 --budget scripts/spill_budget.json
 ```
 
-Inside loops: no `vzeroupper`, calls or indirect branches, and no vector stack traffic beyond `scripts/spill_budget.json`. **Never raise a budget entry without a stated reason and a measurement.** Moving a spill behind a pointer hides it from the audit and is not a fix. The counts in that file come from the Clang of the `ubuntu-26.04` image (21.1.8); older versions emit a few more and fail. Policy and blind spots: `docs/AUDIT.md`.
+Inside loops: no `vzeroupper`, calls or indirect branches, and no vector stack traffic beyond `scripts/spill_budget.json`. **Never raise a budget entry without a stated reason and a measurement.** Moving a spill behind a pointer hides it from the audit and is not a fix. The counts in that file come from the Clang of the `ubuntu-26.04` image (21.1.8). Other versions differ: Clang 18.1.3 exceeds them. Policy and blind spots: `docs/AUDIT.md`.
 
 ## Targets and width
 
@@ -151,7 +151,7 @@ Say why, and what is not obvious from the code: the layout of a buffer, the reas
 
 - **GCC with SVE enabled** (for example `-mcpu=native` on Neoverse) cannot compile the NEON targets, so such a build keeps the SVE ones.
 - **Android (Termux)** builds natively with Clang; pin benchmarks to a big core with `--cpu`.
-- **CI images** are pinned to `ubuntu-26.04` because the spill budget depends on the compiler version.
+- **CI images**: the jobs that audit assembly or publish benchmarks run on `ubuntu-26.04`, because the spill budget and the published numbers depend on the compiler version.
 
 ## Git and pull requests
 

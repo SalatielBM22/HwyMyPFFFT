@@ -16,7 +16,7 @@ Dispatch target `NEON_BF16`, geometric mean (lowest to highest) over all sizes:
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | ratio | 0.93 (0.73–1.01) | 0.94 (0.74–1.05) | 0.99 (0.92–1.03) | 0.86 (0.76–0.90) | 0.95 (0.90–1.06) |
 
-A/A noise: median 0.16%, worst cell 8.0%.
+A/A noise: median 0.21%, worst cell 3.5%.
 
 ![Throughput: CI arm64 · Neoverse-V3](ci/arm64/throughput.png)
 
@@ -35,7 +35,7 @@ Dispatch target `AVX3_DL`, geometric mean (lowest to highest) over all sizes:
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | ratio | **1.05** (0.73–1.30) | **1.04** (0.61–1.65) | **1.26** (0.43–2.55) | 0.95 (0.64–1.41) | 0.99 (0.63–1.55) |
 
-A/A noise: median 0.69%, worst cell 38.5%.
+A/A noise: median 1.04%, worst cell 7.6%.
 
 ![Throughput: CI x86-64 · INTEL(R) XEON(R) PLATINUM 8573C](ci/x86-64/throughput.png)
 
@@ -54,7 +54,7 @@ Dispatch target `NEON`, geometric mean (lowest to highest) over all sizes:
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | ratio | 0.92 (0.69–1.10) | 0.88 (0.56–1.04) | 0.97 (0.81–1.03) | 0.87 (0.77–0.94) | 0.88 (0.71–1.23) |
 
-A/A noise: median 0.47%, worst cell 30.2%.
+A/A noise: median 0.36%, worst cell 12.2%.
 
 ![Throughput: Cortex-A78](hosts/cortex-a78/throughput.png)
 
@@ -86,23 +86,23 @@ python3 scripts/sync_bench_docs.py
 
 Pin with `--cpu` to a performance core on big.LITTLE parts. Without `--out-dir` the report goes to `bench/out/isa/`, which git ignores, as it does the per-target CSV files.
 
-One target, or a few sizes: `hwymypffft_bench --list-targets`, then `--target NAME --sizes 1024,65536`.
+One target, or a few sizes: `hwymypffft_bench --list-targets`, then `--target NAME --sizes 1024,65536`. Run by hand like this, the binary has its own, longer defaults (31 rounds, 2500 samples, up to `N = 65536`).
 
 ## Method
 
 - One process links both libraries and interleaves them in Fisher-Yates random order. A second instance of this library, with its own buffers, is the A/A noise probe.
-- Sizes `N = 64 … 1048576`; 15 rounds and 200 per-call samples per cell unless told otherwise.
+- `bench_isa.py` times eight sizes, `N = 64 … 1048576` in steps of four, with 15 rounds and 200 per-call samples per cell.
 - The library holds several Highway targets and each one the CPU runs is forced in turn. Upstream dispatches on its own, so each target is compared with the closest upstream variant:
 
 | Target of this library | Upstream variant |
 | :--- | :--- |
 | SSE2, SSSE3, SSE4 | SSE baseline |
-| AVX2, AVX3 and wider | x86-64-v3 (AVX2+FMA) |
+| AVX2, AVX3 and wider | built for x86-64-v3: AVX for `double`, the four-wide SSE code for `float` |
 | NEON and SVE targets | NEON |
 
 `float` cells cover real and complex transforms, ordered and unordered, and spectral convolution. `double` cells cover real ordered and complex ordered and unordered; `double` real unordered and `double` convolution are not timed.
 
-`double` on NEON, `SVE2_128` and the SSE targets is not like for like: upstream works four values wide there, on two 128-bit registers, while this library works two wide.
+`double` on NEON, `SVE2_128` and the SSE targets is not like for like: upstream works four values wide there, on two 128-bit registers, while this library works two wide. The reverse holds for `float` on AVX2 and wider: upstream stays four wide while this library goes to eight or sixteen.
 
 The width also depends on `N`, so a wide target does not always run at full width. See [the width rule](../ARCHITECTURE.md#width-and-dispatch).
 

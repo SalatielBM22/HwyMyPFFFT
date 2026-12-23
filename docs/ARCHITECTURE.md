@@ -28,7 +28,7 @@ A plan cannot always use the target's full width: the decomposition over `W` lan
 
 Targets of four lanes or fewer always run at their own width. So on AVX-512 `float` (16 lanes), a real transform runs 16 wide if `N` is a multiple of 512, eight wide if a multiple of 128, and four wide otherwise. Vectors are capped at 512 bits.
 
-On ARM64 the `SVE2_128`, `SVE2` and `SVE` targets are not built by default: on 128-bit SVE2 cores they were slower than NEON ([measurement](benchmarks/snapshots/2026-12-23/README.md)). `SVE_256` is built. `src/target_policy.hpp` lists the builds this does not apply to.
+On ARM64 the `SVE2_128`, `SVE2` and `SVE` targets are not built by default: on 128-bit SVE2 cores they were slower than NEON ([measurement](benchmarks/snapshots/2026-12-23/README.md)). `SVE_256` is not left out, but Highway 1.4.0 builds it only with GCC or Clang 22 and later, and it has not been run on such a CPU. `src/target_policy.hpp` lists the builds this does not apply to.
 
 ## Vector-length rules
 
@@ -39,7 +39,7 @@ On ARM64 the `SVE2_128`, `SVE2` and `SVE` targets are not built by default: on 1
 
 - `Plan<T>::try_create` does every allocation and returns a `Status`; it never throws. Transform, reorder and convolution calls allocate nothing.
 - Twiddle factors are computed in `double` when the plan is created, using 64-bit quadrant and octant reduction with exact anchors at 0, ±1 and ±1/√2. No `cos` or `sin` runs in a transform.
-- Caller buffers are read and written with unaligned loads and stores. The plan's own buffers are aligned, with a 256-byte offset between arrays above 16 KiB to reduce 4K aliasing.
+- Caller buffers are read and written with unaligned loads and stores. The plan's own buffers are aligned. Its internal work area, which exists above 16 KiB, starts 256 bytes past that alignment to reduce 4K aliasing with page-aligned caller buffers.
 - On ARM64, radix-4 passes over 32 KiB or more store whole cache lines.
 - `-ffast-math` is never enabled.
 

@@ -104,14 +104,14 @@ int main(void) {
 - **Ordered and unordered.** `transform_ordered` gives the usual bin order. `transform_unordered` skips the reordering and gives a layout that depends on the SIMD width; use it for convolution, and `reorder` to convert.
 - **Convolution.** `zconvolve_accumulate` does `out += scale * A * B` and `zconvolve_no_accu` does `out = scale * A * B`, on unordered spectra from the same plan.
 - **Errors.** Every call returns a `Status`; nothing throws.
-- **Threads.** Threads may share a plan. Give each one its own `scratch` of `scratch_elements()` scalars. With `nullptr`, the work area is on the stack up to 16 KiB; above that the plan's own buffer is used, and a second caller gets `Status::kPlanBusy`.
+- **Threads.** Threads may share a plan. Give each one its own `scratch` of `scratch_elements()` scalars. With `nullptr`, or a `scratch` that is also the input or output, the work area is on the stack up to 16 KiB; above that the plan's own buffer is used, and a second caller gets `Status::kPlanBusy`. Creating, moving or destroying a plan needs exclusive access to it.
 
 ## Build options
 
 | CMake option | Default | Effect |
 | :--- | :---: | :--- |
 | `HWYMYPFFFT_STATIC_DISPATCH` | `OFF` | One target, fixed by the compiler flags. For AVX2 use `-march=x86-64-v3 -maes -mpclmul`; without the last two Highway picks SSSE3. |
-| `HWYMYPFFFT_ENABLE_SVE` | `OFF` | Also build `SVE2_128`, `SVE2` and `SVE` on ARM64. Off because `SVE2_128` was slower than NEON where measured. |
+| `HWYMYPFFFT_ENABLE_SVE` | `OFF` | Also allow `SVE2_128`, `SVE2` and `SVE` on ARM64; which get built depends on the compiler (Clang 21: only `SVE2_128`). Off because `SVE2_128` was slower than NEON where measured. GCC with SVE enabled in its flags keeps them regardless. |
 | `HWYMYPFFFT_BUILD_C_API` | `ON` | The C wrapper. |
 | `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS` | `ON` | Both also download upstream PFFFT. |
 | `HWYMYPFFFT_ENABLE_SANITIZERS` | `OFF` | ASan + UBSan. |
