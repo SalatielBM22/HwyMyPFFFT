@@ -39,6 +39,22 @@ The `Benchmarks` workflow runs on pull requests and pushes to `main`, on an x86-
 
 Hosted runners are shared virtual machines and their CPU model changes between runs. Read ratios next to the A/A drift: medians of about 1% or less, with single cells up to 16%.
 
+## Charts
+
+`scripts/plot_bench.py` draws these from the raw CSV files in [`docs/bench/data/`](bench/data), listed in `runs.csv`. They hold the two CI runs tabled below and one more, [51178312939](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51178312939), which landed on a third x86-64 CPU, an Intel Xeon Platinum 8370C.
+
+```bash
+python3 scripts/plot_bench.py    # needs matplotlib
+```
+
+![Each SIMD target against upstream PFFFT, one panel per CPU](bench/targets.png)
+
+![float: each operation, every CPU on its dispatch target](bench/float.png)
+
+![double: each operation, every CPU on its dispatch target](bench/double.png)
+
+**Dispatch picks a slow target on the Xeon 8370C.** It selects `AVX3_DL`, which on that machine takes more time than this library's own `AVX2` target in 44 of 64 cells (over 5% more), 1.37 times as long on geometric mean. The worst cell, `float` complex unordered at `N = 256`, takes 804 ns on `AVX3_DL`, 179 ns on `AVX2` and 344 ns on `SSE2`. On the Xeon 6975P-C, `AVX3_SPR` is ahead of `AVX2` on geometric mean (0.94 times as long). The cause has not been investigated.
+
 ## Snapshot: 2026-12-22
 
 Two CI runs of the same library code, Clang 21.1.8, on the CPUs the hosted runners happened to have: [51170999419](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51170999419) and [51174661773](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51174661773). Ratio = upstream median time / this library's median time, **above 1.00 this library is faster**. Each cell is the lowest and highest ratio over `N = 256 … 1048576`.
