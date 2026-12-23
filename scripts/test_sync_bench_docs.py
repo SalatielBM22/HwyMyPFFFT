@@ -97,6 +97,15 @@ class Tables(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("README.md", text)
 
+    def test_a_host_named_after_its_cpu_is_not_named_twice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            write_report(root, "hosts", "cortex-a78", rows("NEON", 0.9),
+                         manifest(cpu_model="Cortex-A78", dispatch_target="NEON"))
+            run_main("--root", tmp)
+            readme = (root / "README.md").read_text()
+        self.assertIn("| Cortex-A78 | `NEON` |", readme)
+
     def test_charts_are_linked_only_when_they_exist(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)

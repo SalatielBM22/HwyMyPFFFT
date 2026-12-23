@@ -34,6 +34,10 @@ CATEGORIES = (
 )
 
 
+def _plain(name: str) -> str:
+    return "".join(c for c in name.lower() if c.isalnum())
+
+
 @dataclass(frozen=True)
 class Report:
     group: str
@@ -44,8 +48,12 @@ class Report:
 
     @property
     def title(self) -> str:
-        kind = f"CI {self.name}" if self.group == "ci" else self.name.replace("-", " ").capitalize()
-        return f"{kind} · {self.manifest['cpu_model']}"
+        model = self.manifest["cpu_model"]
+        if self.group == "ci":
+            return f"CI {self.name} · {model}"
+        if _plain(self.name) == _plain(model):
+            return model
+        return f"{self.name.replace('-', ' ').capitalize()} · {model}"
 
     @property
     def target(self) -> str:
