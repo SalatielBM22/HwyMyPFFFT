@@ -263,7 +263,7 @@ Values rounded per ABNT NBR 5891:2014; `Ratio = median(PFFFT) / median(HwyMyPFFF
 ## Open Items
 
 - The assembly audit runs in CI for x86-64 AVX2 only; NEON is audited by hand and AVX-512 is not clean.
-- Speed gaps to upstream measured in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md): large `N` on Intel Xeon (`float` 0.52–0.72 at `N = 1048576`), convolution at `N = 64`, `float` on SSE targets, `double` on x86-64, and `SVE2_128` being slower than `NEON` on Neoverse-N2 and V3.
+- Speed gaps to upstream measured in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md): large `N` on Intel Xeon (`float` transforms 0.58–0.79 at `N = 1048576`), convolution at `N = 64`, `float` on SSE targets, `double` on `AVX2` (every size) and AVX-512 (most sizes), and `SVE2_128` being slower than `NEON` on Neoverse-N2 and V3.
 - Upstream's splitting of large arrays into cache-sized blocks is not ported.
 - Untried ideas from [`JuliaMath/FFTL.jl`](https://github.com/JuliaMath/FFTL.jl): radix-8 in the middle passes on ARM, and `FCMLA` (needs another data layout). No FFTL code or technique is in this library.
 - The C ABI lacks `reorder` and `zconvolve_no_accu`.

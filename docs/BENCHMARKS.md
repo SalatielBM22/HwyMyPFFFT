@@ -13,7 +13,7 @@ python3 scripts/bench_isa.py --bench-bin build-rel/hwymypffft_bench --cpu 1
 
 It writes one CSV per target, a combined `results.csv` and `summary.md` to `bench/out/isa/`. A single target: `hwymypffft_bench --list-targets`, then `--target NAME --sizes 1024,65536`.
 
-Upstream dispatches on its own, so each target is compared with the upstream variant of the same width:
+Upstream dispatches on its own, so each target is compared with the closest upstream variant:
 
 | Target of this library | Upstream variant |
 | :--- | :--- |
@@ -21,7 +21,9 @@ Upstream dispatches on its own, so each target is compared with the upstream var
 | AVX2, AVX3 and wider | x86-64-v3 (AVX2+FMA); upstream has no AVX-512 variant |
 | NEON and SVE targets | NEON |
 
-`double` on NEON and on the SSE targets is not like for like: upstream works four values wide there, on two 128-bit registers, while this library works two wide.
+`double` on NEON, `SVE2_128` and the SSE targets is not like for like: upstream works four values wide there, on two 128-bit registers, while this library works two wide.
+
+Width also depends on `N`. When a target has more than four lanes and `N` is not a multiple of 2·W² (real) or W² (complex), with W the lane count, the transform runs four lanes wide: 128-bit in `float`, 256-bit in `double`. On AVX-512 in `float` that includes every real `N` that is not a multiple of 512. On x86-64 and ARM64 upstream's `float` kernels are 128-bit; its `double` kernels are 256-bit on x86-64-v3.
 
 ## What fails a run
 
@@ -37,11 +39,13 @@ CTest runs a short version (`hwymypffft_bench_isa`, `N = 128` and `16384`).
 
 The `Benchmarks` workflow runs on pull requests and pushes to `main`, on an x86-64 and an ARM64 runner, with `N = 64 … 1048576`. The report is in the run summary; CSV files are attached as artifacts.
 
-Hosted runners are shared virtual machines and their CPU model changes between runs. Read ratios next to the A/A drift: medians of about 1% or less, with single cells up to 16% in the two runs tabled below and 25% on the Xeon 8370C.
+Hosted runners are shared virtual machines and their CPU model changes between runs. Read ratios next to the A/A drift: in the runs charted here the median over a run is 1% or less and single cells reach 29%.
+
+The drift does not cover the difference between hosts. Two hosts of the same CPU model can disagree by far more: the EPYC 7763 run tabled below has `float` complex on `AVX2` at 0.89 (ordered) and 0.93 (unordered) on geometric mean over `N = 64 … 65536`, while three other 7763 hosts measured 1.09–1.13 and 1.18–1.23 with the same code ([run 51250039024](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51250039024)). To judge a change, time both versions on one host.
 
 ## Charts
 
-`scripts/plot_bench.py` draws these from the raw CSV files in [`docs/bench/data/`](bench/data), listed in `runs.csv`. They hold the two CI runs tabled below and one more, [51178312939](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51178312939), which landed on a third x86-64 CPU, an Intel Xeon Platinum 8370C.
+`scripts/plot_bench.py` draws these from the raw CSV files in [`docs/bench/data/`](bench/data), listed with their run in `runs.csv`. They hold the five CPUs of the snapshot below.
 
 ```bash
 python3 scripts/plot_bench.py    # needs matplotlib
@@ -53,33 +57,41 @@ python3 scripts/plot_bench.py    # needs matplotlib
 
 ![double: each operation, every CPU on its dispatch target](bench/double.png)
 
-**Dispatch picks a slow target on the Xeon 8370C.** It selects `AVX3_DL`, which on that machine takes more time than this library's own `AVX2` target in 44 of 64 cells (over 5% more), 1.37 times as long on geometric mean. The worst cell, `float` complex unordered at `N = 256`, takes 804 ns on `AVX3_DL`, 179 ns on `AVX2` and 344 ns on `SSE2`. On the Xeon 6975P-C, `AVX3_SPR` is ahead of `AVX2` on geometric mean (0.94 times as long). In the code measured here, the extra time was in the `float` finalize and preprocess step: its 16-lane path transposed with a scalar loop that Clang turned into gather and scatter instructions, and ran a generic 16-point DFT. Both have since been replaced; the Xeon 8370C has not been measured again, and the tables below predate the change.
+## Snapshot: 2026-12-23
 
-## Snapshot: 2026-12-22
-
-Two CI runs of the same library code, Clang 21.1.8, on the CPUs the hosted runners happened to have: [51170999419](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51170999419) and [51174661773](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51174661773). Ratio = upstream median time / this library's median time, **above 1.00 this library is faster**. Each cell is the lowest and highest ratio over `N = 256 … 1048576`.
+Three CI runs with the same kernels, Clang 21.1.8, on the CPUs the hosted runners happened to have: [51234944162](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51234944162), [51226947426](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51226947426) and [51233606845](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51233606845). Ratio = upstream median time / this library's median time, **above 1.00 this library is faster**. Each cell is the lowest and highest ratio over `N = 256 … 1048576`. The first column of each table is the target dynamic dispatch picks on that CPU. `AVX3_DL` and `AVX3` are in the CSV files but not in the tables; the ends of their ranges are within 0.19 (EPYC 9V74) and 0.08 (Xeon) of the dispatch target's.
 
 ### x86-64
 
-**AMD EPYC 7763**
+**AMD EPYC 7763** (see the note on hosts above)
 
 | Operations | AVX2 | SSE4 | SSSE3 | SSE2 |
 | :--- | :---: | :---: | :---: | :---: |
-| `float` real transforms | 0.97–1.36 | 0.73–0.92 | 0.73–0.90 | 0.73–0.93 |
-| `float` complex transforms | 1.05–1.32 | 0.87–1.01 | 0.85–0.98 | 0.86–0.99 |
-| `float` convolution | 1.03–1.68 | 0.74–0.99 | 0.74–1.00 | 0.74–1.00 |
-| `double` real, ordered | 0.76–0.84 | 0.75–0.89 | 0.73–0.90 | 0.69–0.93 |
-| `double` complex | 0.73–1.02 | 0.70–1.00 | 0.73–1.02 | 0.71–1.00 |
+| `float` real transforms | 0.88–1.43 | 0.69–0.92 | 0.67–0.92 | 0.69–0.91 |
+| `float` complex transforms | 0.81–1.02 | 0.85–0.98 | 0.86–0.98 | 0.84–0.98 |
+| `float` convolution | 1.00–1.67 | 0.73–1.02 | 0.74–1.00 | 0.72–1.00 |
+| `double` real, ordered | 0.70–0.94 | 0.75–0.88 | 0.73–0.89 | 0.69–0.89 |
+| `double` complex | 0.76–0.95 | 0.77–1.01 | 0.80–1.01 | 0.73–0.98 |
 
-**Intel Xeon 6975P-C** (dispatch picks `AVX3_SPR`; the ranges for `AVX3_DL` and `AVX3` end within 0.07 of its ranges)
+**AMD EPYC 9V74**
+
+| Operations | AVX3_ZEN4 | AVX2 | SSE4 | SSSE3 | SSE2 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `float` real transforms | 0.76–1.36 | 1.14–1.48 | 0.73–0.91 | 0.76–0.90 | 0.75–0.91 |
+| `float` complex transforms | 1.00–1.38 | 0.95–1.29 | 0.84–1.00 | 0.85–1.01 | 0.84–1.00 |
+| `float` convolution | 0.78–1.65 | 0.90–1.75 | 0.75–1.01 | 0.75–1.01 | 0.74–0.99 |
+| `double` real, ordered | 0.77–1.04 | 0.77–0.91 | 0.75–0.90 | 0.75–0.90 | 0.73–0.86 |
+| `double` complex | 0.75–1.11 | 0.58–0.96 | 0.61–1.03 | 0.63–1.02 | 0.59–0.98 |
+
+**Intel Xeon 6973P-C**
 
 | Operations | AVX3_SPR | AVX2 | SSE4 | SSSE3 | SSE2 |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `float` real transforms | 0.67–0.99 | 0.52–1.25 | 0.46–0.92 | 0.46–0.89 | 0.47–0.92 |
-| `float` complex transforms | 0.54–1.23 | 0.57–1.39 | 0.57–0.98 | 0.56–0.98 | 0.55–0.99 |
-| `float` convolution | 0.68–2.07 | 1.00–1.85 | 0.73–1.00 | 0.71–1.13 | 0.71–1.03 |
-| `double` real, ordered | 0.58–1.37 | 0.41–0.91 | 0.51–0.90 | 0.51–0.92 | 0.51–0.90 |
-| `double` complex | 0.53–1.49 | 0.49–0.90 | 0.54–1.06 | 0.53–1.06 | 0.53–0.95 |
+| `float` real transforms | 0.68–1.22 | 0.58–1.34 | 0.53–0.90 | 0.52–0.88 | 0.52–0.90 |
+| `float` complex transforms | 0.63–1.43 | 0.62–1.47 | 0.58–0.97 | 0.59–0.96 | 0.60–0.97 |
+| `float` convolution | 0.67–1.82 | 0.94–1.58 | 0.70–1.01 | 0.72–0.99 | 0.72–1.04 |
+| `double` real, ordered | 0.63–1.30 | 0.46–0.86 | 0.57–0.93 | 0.59–0.92 | 0.57–0.91 |
+| `double` complex | 0.56–1.36 | 0.52–0.90 | 0.59–1.05 | 0.60–1.08 | 0.58–0.96 |
 
 ### ARM64
 
@@ -87,25 +99,29 @@ Two CI runs of the same library code, Clang 21.1.8, on the CPUs the hosted runne
 
 | Operations | SVE2_128 | NEON_BF16 | NEON | NEON_WITHOUT_AES |
 | :--- | :---: | :---: | :---: | :---: |
-| `float` real transforms | 0.80–0.96 | 0.86–1.03 | 0.84–1.05 | 0.84–1.06 |
-| `float` complex transforms | 0.83–0.93 | 0.91–1.08 | 0.93–1.09 | 0.93–1.08 |
-| `float` convolution | 0.79–0.99 | 0.91–1.03 | 0.91–1.01 | 0.91–1.04 |
-| `double` real, ordered | 0.78–0.81 | 0.84–0.94 | 0.87–0.95 | 0.87–0.94 |
-| `double` complex | 0.76–0.88 | 0.79–0.97 | 0.79–1.00 | 0.78–0.98 |
+| `float` real transforms | 0.81–0.96 | 0.88–1.04 | 0.87–1.05 | 0.88–1.05 |
+| `float` complex transforms | 0.84–0.93 | 0.93–1.08 | 0.94–1.08 | 0.92–1.16 |
+| `float` convolution | 0.80–1.01 | 0.91–1.02 | 0.90–1.00 | 0.90–1.00 |
+| `double` real, ordered | 0.78–0.81 | 0.87–0.95 | 0.87–0.95 | 0.87–0.94 |
+| `double` complex | 0.77–0.88 | 0.87–0.97 | 0.81–0.97 | 0.87–0.97 |
 
 **Neoverse-V3**
 
 | Operations | SVE2_128 | NEON_BF16 | NEON | NEON_WITHOUT_AES |
 | :--- | :---: | :---: | :---: | :---: |
-| `float` real transforms | 0.67–0.93 | 0.73–1.00 | 0.72–1.00 | 0.72–1.00 |
-| `float` complex transforms | 0.65–0.91 | 0.74–1.04 | 0.73–1.05 | 0.74–1.05 |
-| `float` convolution | 0.85–0.95 | 0.97–1.05 | 0.96–1.04 | 0.97–1.06 |
-| `double` real, ordered | 0.69–0.82 | 0.72–0.91 | 0.72–0.90 | 0.72–0.90 |
-| `double` complex | 0.80–0.88 | 0.90–1.02 | 0.90–1.06 | 0.90–1.00 |
+| `float` real transforms | 0.67–0.93 | 0.72–1.00 | 0.71–1.00 | 0.71–1.00 |
+| `float` complex transforms | 0.66–0.92 | 0.76–1.05 | 0.75–1.05 | 0.74–1.05 |
+| `float` convolution | 0.85–0.98 | 0.97–1.02 | 0.99–1.02 | 0.97–1.01 |
+| `double` real, ordered | 0.69–0.82 | 0.71–0.90 | 0.71–0.90 | 0.72–0.90 |
+| `double` complex | 0.79–0.88 | 0.90–1.03 | 0.89–1.03 | 0.90–1.02 |
 
 ### What stands out
 
-- On x86-64 the result depends on the CPU. `float` on AVX2 is mostly ahead on the EPYC, but on the Xeon it falls behind at large `N`: at `N = 1048576` the `float` transforms run at 0.52–0.72 on `AVX3_SPR` and `AVX2`.
-- At `N = 64`, convolution is behind everywhere: 0.41–0.53 on x86-64 and 0.71–0.92 on ARM64.
-- On both ARM64 CPUs dynamic dispatch picks `SVE2_128`, which is slower than the `NEON` target on the same machine in all 64 cells on Neoverse-N2 and 63 of 64 on Neoverse-V3 (the exception is `float` convolution at `N = 1048576`).
-- `float` on the SSE targets and `double` on x86-64 trail upstream at most sizes.
+- On x86-64 the result depends on the CPU. At `N = 1048576`, `float` transforms on the dispatch target and on `AVX2` run at 1.10–1.20 on the EPYC 9V74, 0.89–1.11 on the EPYC 7763 and 0.58–0.79 on the Xeon.
+- At `N = 64`, convolution is behind on every CPU and target: 0.41–0.52 on x86-64 and 0.71–0.92 on ARM64.
+- On both ARM64 CPUs dynamic dispatch picks `SVE2_128`, which is slower than the `NEON` target on the same machine in all 64 cells of each: 12–14% on geometric mean, and by under 1% in two cells.
+- From `N = 256` up, `float` and `double` on the SSE targets trail upstream in most cells, and so does `double` on `AVX2`: all 21 cells on each of the three x86-64 CPUs.
+
+### AVX-512 since the previous snapshot
+
+The 16-lane `float` finalize and preprocess path used to transpose with a scalar loop that Clang turned into gathers and scatters. On an EPYC 9V74, over the 26 `float` transform cells that run 16 lanes wide, `AVX3_ZEN4` and `AVX3_DL` took 1.63–1.66 times as long as `AVX2` on geometric mean before the fix ([run 51210983400](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51210983400)) and 1.03 times after it ([run 51226947426](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51226947426)), with single cells from 0.91 to 1.26. The Xeon Platinum 8370C, where `AVX3_DL` trailed `AVX2` by 1.37 times on geometric mean ([run 51178312939](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51178312939)), has not been measured since.
