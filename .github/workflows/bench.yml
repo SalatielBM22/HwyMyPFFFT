@@ -33,6 +33,8 @@ jobs:
             runner: ubuntu-26.04
           - arch: arm64
             runner: ubuntu-26.04-arm
+            # Keeps SVE2_128 in the comparison that the default build relies on.
+            cmake_args: -DHWYMYPFFFT_ENABLE_SVE=ON
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -50,13 +52,24 @@ jobs:
           clang++ --version
 
       - name: Configure (Release, Dynamic Dispatch)
-        run: cmake -S . -B build-bench -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build-bench -G Ninja -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
 
       - name: Build
         run: cmake --build build-bench -j
 
       - name: Run CTest
         run: ctest --test-dir build-bench --output-on-failure
+
+      - name: Test the default ARM64 build (no SVE target at 128 bits)
+        if: matrix.arch == 'arm64'
+        run: |
+          cmake -S . -B build-default -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-default -j
+          ctest --test-dir build-default --output-on-failure
+          ./build-default/hwymypffft_dispatch_policy
+          targets="$(./build-default/hwymypffft_bench --list-targets)"
+          echo "$targets"
+          if grep -qwE 'SVE|SVE2|SVE2_128' <<<"$targets"; then exit 1; fi
 
       - name: Benchmark every runnable target
         run: |

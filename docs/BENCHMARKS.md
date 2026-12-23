@@ -23,7 +23,9 @@ Upstream dispatches on its own, so each target is compared with the closest upst
 
 `double` on NEON, `SVE2_128` and the SSE targets is not like for like: upstream works four values wide there, on two 128-bit registers, while this library works two wide.
 
-Width also depends on `N`. When a target has more than four lanes and `N` is not a multiple of 2·W² (real) or W² (complex), with W the lane count, the transform runs four lanes wide: 128-bit in `float`, 256-bit in `double`. On AVX-512 in `float` that includes every real `N` that is not a multiple of 512. On x86-64 and ARM64 upstream's `float` kernels are 128-bit; its `double` kernels are 256-bit on x86-64-v3.
+Width also depends on `N`. When a target has more than four lanes and `N` is not a multiple of 2·W² (real) or W² (complex), with W the lane count, the transform runs narrower. A sixteen-lane target (AVX-512 `float`) uses eight lanes if `N` is a multiple of 128 (real) or 64 (complex), and four otherwise; an eight-lane one uses four: 128-bit in `float`, 256-bit in `double`. On x86-64 and ARM64 upstream's `float` kernels are 128-bit; its `double` kernels are 256-bit on x86-64-v3.
+
+The three-run tables below were measured before the eight-lane tier and before `SVE2_128` stopped being built by default: their AVX-512 columns at the sizes that changed width, and their `SVE2_128` column, describe the earlier behaviour.
 
 ## What fails a run
 
@@ -119,8 +121,24 @@ Three CI runs with the same kernels, Clang 21.1.8, on the CPUs the hosted runner
 
 - On x86-64 the result depends on the CPU. At `N = 1048576`, `float` transforms on the dispatch target and on `AVX2` run at 1.10–1.20 on the EPYC 9V74, 0.89–1.11 on the EPYC 7763 and 0.58–0.79 on the Xeon.
 - At `N = 64`, convolution is behind on every CPU and target: 0.41–0.52 on x86-64 and 0.71–0.92 on ARM64.
-- On both ARM64 CPUs dynamic dispatch picks `SVE2_128`, which is slower than the `NEON` target on the same machine in all 64 cells of each: 12–14% on geometric mean, and by under 1% in two cells.
+- On both ARM64 CPUs dynamic dispatch picked `SVE2_128`, which is slower than the `NEON` target on the same machine in all 64 cells of each: it took 12–14% longer on geometric mean, and under 1% longer in two cells. The default build now leaves out the SVE targets that can be picked on 128-bit vectors (`-DHWYMYPFFFT_ENABLE_SVE=ON` restores them).
 - From `N = 256` up, `float` and `double` on the SSE targets trail upstream in most cells, and so does `double` on `AVX2`: all 21 cells on each of the three x86-64 CPUs.
+
+### Eight-lane tier on AVX-512
+
+One local measurement, not a CI run: a 2-vCPU cloud VM on an Intel Xeon (family 6, model 207), Clang 20.1.2, target `AVX3_SPR`, seven runs alternating the builds before and after the change. Each cell is how many times faster the `float` call became (median time relative to upstream before, divided by the same after).
+
+| Transform | Lanes | Ordered forward | Unordered forward | Convolution |
+| :--- | :---: | :---: | :---: | :---: |
+| complex, `N = 64` | 4 → 8 | 1.33 | 1.41 | |
+| complex, `N = 128` | 4 → 8 | 1.42 | 1.41 | |
+| complex, `N = 384` | 4 → 8 | 1.65 | 1.67 | |
+| real, `N = 128` | 4 → 8 | 0.89 | 0.94 | 1.41 |
+| real, `N = 256` | 4 → 8 | 1.40 | 1.43 | 1.58 |
+| real, `N = 384` | 4 → 8 | 1.29 | 1.39 | 1.43 |
+| real, `N = 768` | 4 → 8 | 1.77 | 1.93 | 1.49 |
+
+Real `N = 128` is the smallest size eight lanes can take: its transforms came out 6–11% slower and its convolution 41% faster. Cells whose width did not change ran between 0.80 and 1.08, which is the noise of this machine.
 
 ### AVX-512 since the previous snapshot
 

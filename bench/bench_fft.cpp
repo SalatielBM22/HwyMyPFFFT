@@ -13,6 +13,8 @@
 // - --target <NAME> times one Highway target (--list-targets), against the
 //   upstream variant of the same width; --sizes <n,n,...> picks the sizes.
 
+#include "src/target_policy.hpp"  // lists the targets the library has
+
 #include <algorithm>
 #include <array>
 #include <chrono>

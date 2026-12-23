@@ -32,6 +32,12 @@ namespace hn = hwy::HWY_NAMESPACE;
 template <typename T>
 using WideTag = hn::CappedTag<T, 64u / sizeof(T)>;
 
+// Targets sixteen lanes wide have an eight-lane tier between their own width and
+// the four-lane fallback. try_create only picks it on them, so elsewhere its
+// entry points forward to the native-width kernels, which are the same width.
+template <typename T>
+inline constexpr bool kHasEightLaneTier = hn::MaxLanes(WideTag<T>()) > 8u;
+
 template <typename T>
 std::size_t QueryActiveLanes() {
   const WideTag<T> d;
@@ -71,6 +77,21 @@ void ZConvolveAccumulateCapped4(const T* a,
 }
 
 template <typename T>
+void ZConvolveAccumulateCapped8(const T* a,
+                                const T* b,
+                                T* out,
+                                std::size_t total_scalars,
+                                TransformKind kind,
+                                T scale) {
+  if constexpr (kHasEightLaneTier<T>) {
+    const hn::CappedTag<T, 8> d;
+    ZConvolveAccumulateKernel(d, a, b, out, total_scalars, kind, scale);
+  } else {
+    ZConvolveAccumulateScalable<T>(a, b, out, total_scalars, kind, scale);
+  }
+}
+
+template <typename T>
 void ZConvolveNoAccuScalable(const T* a,
                              const T* b,
                              T* out,
@@ -90,6 +111,21 @@ void ZConvolveNoAccuCapped4(const T* a,
                            T scale) {
   const hn::CappedTag<T, 4> d;
   ZConvolveNoAccuKernel(d, a, b, out, total_scalars, kind, scale);
+}
+
+template <typename T>
+void ZConvolveNoAccuCapped8(const T* a,
+                           const T* b,
+                           T* out,
+                           std::size_t total_scalars,
+                           TransformKind kind,
+                           T scale) {
+  if constexpr (kHasEightLaneTier<T>) {
+    const hn::CappedTag<T, 8> d;
+    ZConvolveNoAccuKernel(d, a, b, out, total_scalars, kind, scale);
+  } else {
+    ZConvolveNoAccuScalable<T>(a, b, out, total_scalars, kind, scale);
+  }
 }
 
 // Unified transform driver (direct port of marton78/pffft transform_body).
@@ -246,6 +282,30 @@ Status TransformCapped4(const T* in,
 }
 
 template <typename T>
+Status TransformCapped8(const T* in,
+                        T* out,
+                        T* scratch,
+                        const T* e_twiddles,
+                        const T* pass_twiddles,
+                        const double* w_twiddles,
+                        std::size_t n,
+                        std::size_t ncvec,
+                        std::size_t nf,
+                        const detail::PassGeom* passes,
+                        TransformKind kind,
+                        Direction dir,
+                        bool ordered) {
+  if constexpr (kHasEightLaneTier<T>) {
+    const hn::CappedTag<T, 8> d;
+    return TransformInternal(d, in, out, scratch, e_twiddles, pass_twiddles,
+                             w_twiddles, n, ncvec, nf, passes, kind, dir, ordered);
+  } else {
+    return TransformScalable<T>(in, out, scratch, e_twiddles, pass_twiddles,
+                                w_twiddles, n, ncvec, nf, passes, kind, dir, ordered);
+  }
+}
+
+template <typename T>
 Status ReorderScalable(const T* HWY_RESTRICT in,
                        T* HWY_RESTRICT out,
                        std::size_t n,
@@ -263,6 +323,20 @@ Status ReorderCapped4(const T* HWY_RESTRICT in,
                       Direction dir) {
   const hn::CappedTag<T, 4> d;
   return RunReorder(d, in, out, n, kind, dir);
+}
+
+template <typename T>
+Status ReorderCapped8(const T* HWY_RESTRICT in,
+                      T* HWY_RESTRICT out,
+                      std::size_t n,
+                      TransformKind kind,
+                      Direction dir) {
+  if constexpr (kHasEightLaneTier<T>) {
+    const hn::CappedTag<T, 8> d;
+    return RunReorder(d, in, out, n, kind, dir);
+  } else {
+    return ReorderScalable<T>(in, out, n, kind, dir);
+  }
 }
 
 }  // namespace HWY_NAMESPACE

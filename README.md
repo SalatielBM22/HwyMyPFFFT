@@ -4,11 +4,11 @@ Direct **C++20** port of [`marton78/pffft`](https://github.com/marton78/pffft) (
 
 ## Highlights
 
-- **Single Portable SIMD Codebase:** Replaces `marton78/pffft`'s 286 KB macro-heavy `pffft_priv_impl.h`, C preprocessor precision duplication, and per-ISA intrinsics (`src/simd/*`, `src/variants/*`) with modular C++20 templates (`<= 600 LOC` per file) parameterized by `hn::CappedTag<T, N>` (native width up to 512 bits, or 128 bits) — zero raw ISA intrinsics outside Google Highway.
+- **Single Portable SIMD Codebase:** Replaces `marton78/pffft`'s 286 KB macro-heavy `pffft_priv_impl.h`, C preprocessor precision duplication, and per-ISA intrinsics (`src/simd/*`, `src/variants/*`) with modular C++20 templates (`<= 600 LOC` per file) parameterized by `hn::CappedTag<T, N>` (native width up to 512 bits, or fewer lanes) — zero raw ISA intrinsics outside Google Highway.
 - **Dynamic & Static Dispatch:** Runtime SIMD target selection via `HWY_EXPORT` / `HWY_DYNAMIC_DISPATCH` / `HWY_DYNAMIC_DISPATCH_T` by default, or compile-time static dispatch via `-DHWYMYPFFFT_STATIC_DISPATCH=ON` (`HWY_COMPILE_ONLY_STATIC`).
 - **Unified `float` & `double` Support:** Complete complex and real forward/backward transforms ($N = 2^a 3^b 5^c$, $N \ge 32$), `ordered` ↔ `unordered` AoSoA reorder, and shuffle-free `zconvolve_accumulate` / `zconvolve_no_accu`.
 - **128-Bit Block & VLA Safety:** Uses `hn::LoadInterleaved2`/`StoreInterleaved2`, `hn::Reverse`, and explicit 128-bit-block-aware `Transpose2x2`/`4x4`/`8x8` (`InterleaveLowerBlocks`/`InterleaveUpperBlocks`/`ConcatLowerLower`/`ConcatUpperUpper`) plus a fixed-size tile on the stack for `lanes >= 16`, with zero runtime-sized stack arrays (vectors are capped at 512 bits).
-- **Automatic Small-$N$ Fallback:** On wide SIMD targets ($W > 4$, e.g., AVX2 `float`, AVX-512, wide SVE), plans where $N \bmod (2W^2) \ne 0$ (real) or $N \bmod W^2 \ne 0$ (complex) automatically route to `hn::CappedTag<T, 4>` (128-bit), preserving 100% coverage of valid PFFFT sizes (`N >= 32`).
+- **Width Follows $N$:** on targets wider than four lanes, a plan whose $N$ is not a multiple of $2W^2$ (real) or $W^2$ (complex) runs narrower: eight lanes on sixteen-lane targets (AVX-512 `float`) if $N$ allows, otherwise `hn::CappedTag<T, 4>`. Every valid PFFFT size (`N >= 32`) is covered.
 - **Real-Time Safe & Contract-Checked:** Zero heap allocations during execution (`alloc_count == 0`), `-fno-exceptions`-friendly `Status` enum, type-tagged `UnorderedSpectrumView<T>` preventing cross-plan/cross-ISA spectrum mismatch, no alignment assumptions beyond `alignof(T)` on caller buffers (`hn::LoadU`/`StoreU`), and `+256 B` cache-line coloring of the plan's internal buffer (arrays above 16 KiB) to mitigate 4K-aliasing. **Thread-safety:** threads may share a `Plan<T>`. With a caller `scratch` buffer, transforms never touch shared memory; with `nullptr` scratch (and for in-place `reorder`) the work area is on the stack up to 16 KiB, and above that the plan's buffer serves one call at a time, the others getting `Status::kPlanBusy`. `reorder` takes no `scratch`: between threads sharing a plan, reorder above 16 KiB into an output separate from the input, which touches no shared memory.
 - **Strict IEEE 754 Discipline:** Never enables `-ffast-math` globally (zero `crtfastmath.o` linkage); all twiddles (pass, finalize, real edge-block, and wide VLA tile tables) are pre-computed in `double` during `Plan<T>::try_create` using 64-bit integer quadrant+octant reduction with exact $0, \pm 1, \pm 1/\sqrt{2}$ anchors (Schatzman 1996) — zero runtime `cos`/`sin` calls in hot paths.
 
@@ -90,11 +90,13 @@ int main(void) {
 | ISA / Highway Target | `float` Lanes | `double` Lanes | Small-$N$ Fallback | Verification Status |
 | :--- | :---: | :---: | :---: | :--- |
 | **ARM NEON / NEON_WITHOUT_AES** | 4 | 2 | N/A (`W <= 4`) | `CI_TESTED` on Neoverse-N2 and V3 ([benchmarks](docs/BENCHMARKS.md) with numerical gate); `HOST_TESTED` on Cortex-A78/A55 (Dynamic + Static + ASan/UBSan) |
-| **ARM NEON_BF16 / SVE2_128** | 4 | 2 | N/A (`W <= 4`) | `CI_TESTED` on Neoverse-N2 and V3 (tests and benchmarks); `SVE2_128` is slower than `NEON` on both |
+| **ARM NEON_BF16** | 4 | 2 | N/A (`W <= 4`) | `CI_TESTED` on Neoverse-N2 and V3 (tests and benchmarks); also the default on SVE2 cores with 128-bit vectors |
 | **x86-64 AVX2+FMA** | 8 | 4 | `CappedTag<T, 4>` for `float` | `CI_TESTED` (dynamic and static dispatch; benchmarks; asm audit with a [stack budget](docs/AUDIT.md)) |
 | **x86-64 SSE2 / SSSE3 / SSE4** | 4 | 2 | N/A | `CI_TESTED` (benchmarks with numerical gate, `N = 64 … 1048576`; not audited) |
-| **x86-64 AVX-512** | 16 | 8 | `CappedTag<T, 4>` | `MANUAL` (tests and benchmark gate on an Intel Xeon, 2026-12-22; in CI only when the runner CPU has it; audit not clean) |
-| **ARM SVE / SVE2 / RISC-V RVV** | VLA | VLA | `CappedTag<T, 4>` | `CROSS_ARCH_PORTABLE` (zero VLA stack arrays; vectors capped at 512 bits) |
+| **x86-64 AVX-512** | 16 | 8 | `float`: `CappedTag<T, 8>`, then `<T, 4>`; `double`: `<T, 4>` | `MANUAL` (tests and benchmark gate on an Intel Xeon, 2026-12-23; in CI only when the runner CPU has it; audit not clean) |
+| **ARM SVE_256** | 8 | 4 | `CappedTag<T, 4>` for `float` | `MANUAL` (tests under QEMU, 2026-12-23) |
+| **ARM SVE2_128 / SVE2 / SVE** | 4 or VLA | 2 or VLA | as above by width | Off by default (`-DHWYMYPFFFT_ENABLE_SVE=ON`); `SVE2_128` kernels took 12–14% longer than `NEON` |
+| **RISC-V RVV** | VLA | VLA | by width, as above | `CROSS_ARCH_PORTABLE` (zero VLA stack arrays; vectors capped at 512 bits) |
 | **SCALAR** | 1 | 1 | N/A | `CI_TESTED` (full test suite with `HWY_COMPILE_ONLY_SCALAR`) |
 | **WASM SIMD128 / EMU128** | 4 | 2 | N/A | `MULTI_WIDTH_VERIFIED` (`W = 1, 2, 4` verified via `hwymypffft_widths`) |
 
@@ -102,15 +104,15 @@ int main(void) {
 
 | Upstream (`marton78/pffft`) | HwyMyPFFFT | LOC | Responsibility |
 | :--- | :--- | :---: | :--- |
-| `include/pffft/*.h`, `pffft.hpp` | `include/hwymypffft/{error,spectrum,plan,hwymypffft}.hpp`, `c_api.h` | 303 | Public C++20 contract, `UnorderedSpectrumView<T>`, thin C ABI |
+| `include/pffft/*.h`, `pffft.hpp` | `include/hwymypffft/{error,spectrum,plan,hwymypffft}.hpp`, `c_api.h` | 327 | Public C++20 contract, `UnorderedSpectrumView<T>`, thin C ABI |
 | `src/pffft_common.c` | `src/plan_setup.hpp` | 310 | $2^a 3^b 5^c$ factorization, Schatzman octant-reduced twiddles, pass geometry |
-| `src/simd/*` | `src/kernels/simd_ops-inl.hpp` | 280 | Complex FMA (`MulAdd`/`NegMulAdd`), `VLoad`/`VStore`, 128-bit-safe `Transpose2x2/4x4/8x8` |
+| `src/simd/*` | `src/kernels/simd_ops-inl.hpp` | 306 | Complex FMA (`MulAdd`/`NegMulAdd`), `VLoad`/`VStore`, 128-bit-safe `Transpose2x2/4x4/8x8` |
 | `src/pffft_priv_impl.h` (`passf*`/`passb*`) | `src/kernels/radices_cplx-inl.hpp` | 581 | Complex radix-2, 3, 4, 5, 6, 8 forward/backward passes |
 | `src/pffft_priv_impl.h` (`radf*`/`radb*`) | `src/kernels/radices_real_{fwd,bwd}-inl.hpp`, `radices_real-inl.hpp` | 528 / 578 / 145 | Native real forward & backward radix-2, 3, 4, 5, 6, 8 passes |
-| `src/pffft_priv_impl.h` (finalize/preprocess) | `src/kernels/finalize_{cplx,real}-inl.hpp`, `finalize-inl.hpp` | 379 / 389 / 16 | 2D Cooley-Tukey combine/split (`W = 1, 2, 4, 8` + VLA tile) |
+| `src/pffft_priv_impl.h` (finalize/preprocess) | `src/kernels/finalize_{cplx,real}-inl.hpp`, `finalize-inl.hpp` | 379 / 382 / 16 | 2D Cooley-Tukey combine/split (`W = 1, 2, 4, 8` + VLA tile) |
 | `src/pffft_priv_impl.h` (`pffft_zreorder`) | `src/kernels/reorder-inl.hpp` | 169 | Generalized `ordered` ↔ `unordered` permutation via `Load/StoreInterleaved2` + `Reverse` |
 | `src/pffft_priv_impl.h` (`zconvolve_*`) | `src/kernels/convolve-inl.hpp` | 140 | Shuffle-free AoSoA `zconvolve_accumulate` & `zconvolve_no_accu` with real DC/Nyquist fixup |
-| `src/pffft_dispatch.*`, `src/variants/*` | `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp` | 266 / 385 / 127 | `foreach_target.h`, `HWY_EXPORT_T`, `Plan<T>`, 4K-coloring, C ABI wrapper |
+| `src/pffft_dispatch.*`, `src/variants/*` | `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp`, `src/{width,target}_policy.hpp` | 346 / 450 / 176 / 29 / 15 | `foreach_target.h`, `HWY_EXPORT_T`, `Plan<T>`, 4K-coloring, C ABI wrapper, width rule and ARM64 target list |
 
 ## Build & Verification
 
@@ -144,14 +146,17 @@ cmake --build build-static -j
 ctest --test-dir build-static --output-on-failure
 ```
 
+On ARM64 the `SVE2_128`, `SVE2` and `SVE` targets are left out by default, so cores with 128-bit SVE2 run the faster NEON kernels; `SVE_256` is still built. SVE wider than 256 bits therefore runs NEON as well, which has not been measured. `-DHWYMYPFFFT_ENABLE_SVE=ON` builds all of them. A build that defines `HWY_DISABLED_TARGETS` itself keeps its own list, and a GCC build whose flags already enable SVE (for example `-mcpu=native` on Neoverse) keeps the SVE targets, because GCC cannot compile the NEON ones under those flags.
+
 ### 4. Test Suite & Oracles
-Seven test executables (six with `-DHWYMYPFFFT_BUILD_C_API=OFF`) run under Release Dynamic, Release Static, and ASan+UBSan:
+Eight test executables (seven with `-DHWYMYPFFFT_BUILD_C_API=OFF`) run under Release Dynamic, Release Static, and ASan+UBSan:
 - `hwymypffft_smoke`: Public API smoke & basic contract checks.
 - `hwymypffft_parity`: Full upstream `marton78/pffft` parity (`N = 32..65536`, 24 complex + 23 real mixed-radix $2^a 3^b 5^c$ sizes, `float` & `double`, in-place & out-of-place, unaligned `+1` scalar offset buffers, Parseval identity, circular convolution via `zconvolve_accumulate` and `zconvolve_no_accu`).
 - `hwymypffft_ergun`: Ergün (1995) $O(N \log N)$ algebraic verification (impulse, linearity, circular time-shift), 5 BMOA numerical stress families (catastrophic cancellation, dynamic range $10^6$, mixed magnitudes, near-subnormal/zero, Nyquist alternating), and dyadic tone bit-exactness.
-- `hwymypffft_contract_rt`: Error contracts (`InvalidSize`, `NullPointer`, `IncompatibleSpectrum`, `InvalidArgument`, their order, null spectrum data, a failed `try_create` keeping the plan, C API opaque handles), zero-heap-allocation proof (`alloc_count == 0` via custom `operator new`), and runtime `hwy::DisableTargets` target-switching verification (complex `N = 128` only, so wide AVX-512 kernels are not exercised by it).
+- `hwymypffft_contract_rt`: Error contracts (`InvalidSize`, `NullPointer`, `IncompatibleSpectrum`, `InvalidArgument`, their order, null spectrum data, a failed `try_create` keeping the plan, C API opaque handles), zero-heap-allocation proof (`alloc_count == 0` via custom `operator new`), and runtime `hwy::DisableTargets` target-switching verification (complex `N = 128` only, so the 16-lane kernels are not exercised by it).
 - `hwymypffft_c_api`: the error contract of the C API, compiled as C: null pointers, out-of-range `kind` and `direction`, untouched outputs.
 - `hwymypffft_widths`: Multi-width kernel verification (`W = 1, 2, 4` for `float`; `W = 1, 2` for `double`; real & complex) against upstream `marton78/pffft`.
+- `hwymypffft_dispatch_policy`: the width rule for targets of 1, 2, 4, 8 and 16 lanes on any host, the lane count plans really get on this one, and, on SVE2 hardware, that a default build does not dispatch to it.
 - `hwymypffft_threads`: one plan shared by four threads; every result must be bit-identical to the single-thread one.
 
 One more CTest entry, `hwymypffft_bench_isa`, runs the benchmark briefly on every target the CPU offers, with its numerical gate (native builds with benchmarks on; needs Python 3).
@@ -264,7 +269,7 @@ Values rounded per ABNT NBR 5891:2014; `Ratio = median(PFFFT) / median(HwyMyPFFF
 ## Open Items
 
 - The assembly audit runs in CI for x86-64 AVX2 only; NEON is audited by hand and AVX-512 is not clean.
-- Speed gaps to upstream measured in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md): large `N` on Intel Xeon (`float` transforms 0.58–0.79 at `N = 1048576`), convolution at `N = 64`, `float` on SSE targets, `double` on `AVX2` (every size) and AVX-512 (most sizes), and `SVE2_128` being slower than `NEON` on Neoverse-N2 and V3.
+- Speed gaps to upstream measured in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md): large `N` on Intel Xeon (`float` transforms 0.58–0.79 at `N = 1048576`), convolution at `N = 64`, `float` on SSE targets, `double` on `AVX2` (every size) and AVX-512 (most sizes).
 - Upstream's splitting of large arrays into cache-sized blocks is not ported.
 - Untried ideas from [`JuliaMath/FFTL.jl`](https://github.com/JuliaMath/FFTL.jl): radix-8 in the middle passes on ARM, and `FCMLA` (needs another data layout). No FFTL code or technique is in this library.
 - The C ABI lacks `reorder` and `zconvolve_no_accu`.
