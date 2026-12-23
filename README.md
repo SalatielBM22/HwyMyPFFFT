@@ -96,6 +96,17 @@ int main(void) {
 }
 ```
 
+## Installing
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DHWYMYPFFFT_BUILD_TESTS=OFF -DHWYMYPFFFT_BUILD_BENCHMARKS=OFF
+cmake --build build -j
+cmake --install build --prefix /opt/hwymypffft
+```
+
+This installs the library, its headers, the license and the Highway it was built against. A project then uses `find_package(HwyMyPFFFT CONFIG REQUIRED)`, links `HwyMyPFFFT::hwymypffft` and is configured with `-DCMAKE_PREFIX_PATH=/opt/hwymypffft`. [`tests/install_consumer`](tests/install_consumer) is a complete example.
+
 ## Using it
 
 - **Sizes.** 32 to 2^26, prime factors 2, 3 and 5 only; a multiple of 32 for real transforms and of 16 for complex ones. `is_valid_transform_size(n, kind)` tells.
@@ -113,6 +124,7 @@ int main(void) {
 | `HWYMYPFFFT_STATIC_DISPATCH` | `OFF` | One target, fixed by the compiler flags. For AVX2 use `-march=x86-64-v3 -maes -mpclmul`; without the last two Highway picks SSSE3. |
 | `HWYMYPFFFT_ENABLE_SVE` | `OFF` | Also allow `SVE2_128`, `SVE2` and `SVE` on ARM64; which get built depends on the compiler (Clang 21: only `SVE2_128`). Off because `SVE2_128` was slower than NEON where measured. GCC with SVE enabled in its flags keeps them regardless. |
 | `HWYMYPFFFT_BUILD_C_API` | `ON` | The C wrapper. |
+| `HWYMYPFFFT_INSTALL` | `ON` at top level | Install rules, for the library and Highway. `OFF` when another project includes this one. |
 | `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS` | `ON` | Both also download upstream PFFFT. |
 | `HWYMYPFFFT_ENABLE_SANITIZERS` | `OFF` | ASan + UBSan. |
 
@@ -122,8 +134,6 @@ int main(void) {
 - No splitting of large arrays into cache-sized blocks, which upstream does.
 - None of upstream's `PFFASTCONV` or `PFDSP`.
 - The eight-lane complex kernels upstream added after the ported commit (`4d219e1`) are not here.
-- No `install()` rules or CMake package.
-- The C wrapper has no `reorder` or `zconvolve_no_accu`.
 - RISC-V and WebAssembly targets have not been tested.
 
 ## Verification

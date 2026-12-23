@@ -17,14 +17,18 @@ option(HWYMYPFFFT_BUILD_BENCHMARKS "Build single-process interleaved benchmarks"
 option(HWYMYPFFFT_BUILD_C_API "Build thin extern \"C\" ABI wrapper" ON)
 option(HWYMYPFFFT_ENABLE_SVE "Also build the SVE2_128, SVE2 and SVE targets on ARM64" OFF)
 option(HWYMYPFFFT_ENABLE_SANITIZERS "Enable ASan + UBSan on GCC/Clang" OFF)
+option(HWYMYPFFFT_INSTALL "Install the library, its CMake package and Highway"
+  ${PROJECT_IS_TOP_LEVEL})
 
+include(GNUInstallDirs)
 include(FetchContent)
 
 # Pin Google Highway release tag
 set(HWY_ENABLE_CONTRIB OFF CACHE BOOL "" FORCE)
 set(HWY_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(HWY_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
-set(HWY_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+# The exported target links hwy, so Highway is installed along with it.
+set(HWY_ENABLE_INSTALL ${HWYMYPFFFT_INSTALL} CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
   highway
@@ -49,7 +53,7 @@ add_library(HwyMyPFFFT::hwymypffft ALIAS hwymypffft)
 target_include_directories(hwymypffft
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -99,6 +103,10 @@ if(HWYMYPFFFT_BUILD_TESTS OR HWYMYPFFFT_BUILD_BENCHMARKS)
   set(PFFFT_ENABLE_BENCHMARKS OFF CACHE BOOL "" FORCE)
   set(PFFFT_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
   set(PFFFT_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
+  # The oracle is never part of what this project installs.
+  set(INSTALL_PFFFT OFF CACHE BOOL "" FORCE)
+  set(INSTALL_PFDSP OFF CACHE BOOL "" FORCE)
+  set(INSTALL_PFFASTCONV OFF CACHE BOOL "" FORCE)
 
   FetchContent_Declare(
     pffft_upstream
@@ -231,4 +239,8 @@ if(HWYMYPFFFT_BUILD_BENCHMARKS)
         ENVIRONMENT "BENCH_BIN=$<TARGET_FILE:hwymypffft_bench>;PYTHONDONTWRITEBYTECODE=1")
     endif()
   endif()
+endif()
+
+if(HWYMYPFFFT_INSTALL)
+  include(cmake/install.cmake)
 endif()
