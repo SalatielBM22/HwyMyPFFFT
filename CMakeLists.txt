@@ -141,6 +141,7 @@ if(HWYMYPFFFT_BUILD_PFFFT_COMPAT AND HWYMYPFFFT_BUILD_PFFASTCONV)
   add_library(hwymypffft_pffastconv STATIC compat/upstream/pffastconv.c)
   add_library(HwyMyPFFFT::pffastconv ALIAS hwymypffft_pffastconv)
   set_target_properties(hwymypffft_pffastconv PROPERTIES
+    C_STANDARD 99
     EXPORT_NAME pffastconv
     POSITION_INDEPENDENT_CODE ON
   )
@@ -149,7 +150,8 @@ if(HWYMYPFFFT_BUILD_PFFFT_COMPAT AND HWYMYPFFFT_BUILD_PFFASTCONV)
   target_compile_definitions(hwymypffft_pffastconv PUBLIC PFFASTCONV_STATIC_DEFINE)
   target_link_libraries(hwymypffft_pffastconv PUBLIC hwymypffft_pffft)
   if(HWYMYPFFFT_ENABLE_SANITIZERS AND NOT MSVC)
-    target_compile_options(hwymypffft_pffastconv PRIVATE -fsanitize=address,undefined)
+    target_compile_options(hwymypffft_pffastconv PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
   endif()
 endif()
 
@@ -313,13 +315,21 @@ if(HWYMYPFFFT_BUILD_TESTS)
           target_link_libraries(${_test} PRIVATE m)
         endif()
       endforeach()
-      # As upstream runs it: every filter length, without the timings.
+      # Upstream's quick run, without the timings: 124 to 144 taps.
       add_test(NAME hwymypffft_upstream_fastconv
         COMMAND hwymypffft_upstream_fastconv --no-bench --quick)
       add_test(NAME hwymypffft_upstream_fastconv_sym
         COMMAND hwymypffft_upstream_fastconv --no-bench --quick --sym)
       add_test(NAME hwymypffft_upstream_fastconv_direct
         COMMAND hwymypffft_upstream_fastconv_direct)
+
+      add_executable(hwymypffft_pffastconv_modes tests/test_pffastconv_modes.c)
+      target_link_libraries(hwymypffft_pffastconv_modes PRIVATE HwyMyPFFFT::pffastconv)
+      if(NOT MSVC)
+        target_link_libraries(hwymypffft_pffastconv_modes PRIVATE m)
+      endif()
+      hwymypffft_apply_compile_options(hwymypffft_pffastconv_modes)
+      add_test(NAME hwymypffft_pffastconv_modes COMMAND hwymypffft_pffastconv_modes)
     endif()
 
     add_executable(hwymypffft_pffft_compat

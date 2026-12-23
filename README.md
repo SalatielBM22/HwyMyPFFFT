@@ -133,7 +133,12 @@ What differs:
 
 ## Fast convolution
 
-`HwyMyPFFFT::pffastconv` is upstream's `PFFASTCONV`, its source unchanged, over that library: FIR filtering of a long `float` signal in FFT-sized blocks. Include `pffft/pffastconv.h` and link it; the `pffft.h` library comes with it. Upstream's two tests of it run here. `pffastconv_simd_size()` is 4, like `pffft_simd_size()`, so the block sizes it picks match an upstream build with 4-lane SIMD.
+`HwyMyPFFFT::pffastconv` is upstream's `PFFASTCONV`, its source unchanged, over that library: FIR filtering of a long `float` signal in FFT-sized blocks. Include `pffft/pffastconv.h` and link it; the `pffft.h` library comes with it, and so does the need for `LANGUAGES C CXX`. Upstream's two tests of it run here. `pffastconv_simd_size()` is 4, like `pffft_simd_size()`, so the block sizes it picks match an upstream build with 4-lane SIMD.
+
+Two things its header does not say, both true of upstream's build as well:
+
+- Arguments are not checked: `filterLen` must be at least 1. `pffastconv_new_setup` returns `NULL` above 2^25 + 1 taps (2^24 + 1 with `PFFASTCONV_CPLX_SINGLE_FFT`).
+- With `PFFASTCONV_CPLX_SINGLE_FFT` the direct input and output flags are honoured, not ignored: those buffers then hold `2 * blockLen` floats.
 
 ## Build options
 

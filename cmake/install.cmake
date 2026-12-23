@@ -18,6 +18,10 @@ if(HWYMYPFFFT_BUILD_PFFFT_COMPAT)
     install(TARGETS hwymypffft_pffastconv EXPORT HwyMyPFFFTTargets
       ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     )
+    # Its notice words the conditions differently from LICENSE.
+    install(FILES ${PROJECT_SOURCE_DIR}/compat/upstream/LICENSE.pffastconv
+      DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/HwyMyPFFFT
+    )
     set(HWYMYPFFFT_COMPAT_HEADER_PATTERN "*.h*")
   else()
     set(HWYMYPFFFT_COMPAT_HEADER_PATTERN "pffft*.h*")

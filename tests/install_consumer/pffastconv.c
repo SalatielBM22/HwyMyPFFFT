@@ -24,7 +24,7 @@ int main(void) {
   for (int i = 0; i < produced; ++i) {
     float direct = 0.0f;
     for (int k = 0; k < TAPS; ++k) direct += x[i + k] * h[TAPS - 1 - k];
-    if (fabsf(y[i] - direct) > 1e-3f) return 3;
+    if (!(fabsf(y[i] - direct) <= 1e-3f)) return 3; /* fails on NaN */
   }
   pffastconv_destroy_setup(setup);
   printf("pffastconv ok\n");
