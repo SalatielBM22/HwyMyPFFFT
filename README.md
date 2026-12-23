@@ -6,7 +6,7 @@
 
 A C++20 port of [PFFFT](https://github.com/marton78/pffft) with the hand-written intrinsics replaced by [Google Highway](https://github.com/google/highway). One binary holds kernels for several SIMD targets and picks one at run time: SSE2 to AVX-512 on x86-64, NEON on ARM64.
 
-- Real and complex transforms, `float` and `double`, sizes 2^a·3^b·5^c from 32 up.
+- Real and complex transforms, `float` and `double`, sizes 2^a·3^b·5^c from 16 (complex) or 32 (real) up.
 - Convolution on the unordered (SIMD-internal) spectrum layout, as in PFFFT.
 - No heap allocation in transform calls, and no alignment required beyond that of the scalar type.
 - C++ API with a C wrapper. **It is not a drop-in replacement for `pffft.h`**: switching means changing code.
@@ -109,7 +109,7 @@ This installs the library, its headers, the license and the Highway it was built
 
 ## Using it
 
-- **Sizes.** 32 to 2^26, prime factors 2, 3 and 5 only; a multiple of 32 for real transforms and of 16 for complex ones. `is_valid_transform_size(n, kind)` tells.
+- **Sizes.** Up to 2^26, prime factors 2, 3 and 5 only; real transforms take multiples of 32, complex ones multiples of 16. `is_valid_transform_size(n, kind)` tells.
 - **Buffers.** `N` scalars for real data, `2N` interleaved scalars for complex data.
 - **Scaling.** Transforms are unscaled: backward after forward multiplies by `N`.
 - **Ordered and unordered.** `transform_ordered` gives the usual bin order. `transform_unordered` skips the reordering and gives a layout that depends on the SIMD width; use it for convolution, and `reorder` to convert.

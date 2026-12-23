@@ -194,9 +194,10 @@ int main() {
       !test_radix4_whole_lines(hn::ScalableTag<float>{})) {
     return 1;
   }
-  const std::size_t sizes[] = {32, 64, 96, 128, 160, 192, 256, 384, 512, 1024};
+  const std::size_t sizes[] = {16, 32, 48, 64, 96, 128, 160, 192, 256, 384, 512, 1024};
   for (std::size_t n : sizes) {
     for (auto kind : {hwymypffft::TransformKind::kComplex, hwymypffft::TransformKind::kReal}) {
+      if (!hwymypffft::is_valid_transform_size(n, kind)) continue;
       if (!test_width_transform(hn::CappedTag<float, 1>{}, n, kind) ||
           !test_width_transform(hn::CappedTag<float, 2>{}, n, kind) ||
           !test_width_transform(hn::CappedTag<float, 4>{}, n, kind) ||

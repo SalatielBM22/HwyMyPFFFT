@@ -24,7 +24,7 @@ enum class Status : std::uint8_t {
     case Status::kOk:
       return "ok";
     case Status::kInvalidSize:
-      return "invalid transform size (must satisfy N >= 32, N <= 2^26, and factors in {2, 3, 5})";
+      return "invalid transform size (N <= 2^26 with factors in {2, 3, 5}; a multiple of 32 if real, 16 if complex)";
     case Status::kNullPointer:
       return "null buffer pointer";
     case Status::kInsufficientScratch:

@@ -21,7 +21,8 @@ enum class TransformKind : std::uint8_t {
   kComplex = 1,
 };
 
-inline constexpr std::size_t kMinTransformSize = 32;
+// Smallest complex size; a real transform starts at 32.
+inline constexpr std::size_t kMinTransformSize = 16;
 inline constexpr std::size_t kMaxTransformSize = (std::size_t{1} << 26);
 
 [[nodiscard]] constexpr bool is_valid_transform_size(std::size_t n,
@@ -33,7 +34,7 @@ inline constexpr std::size_t kMaxTransformSize = (std::size_t{1} << 26);
     return false;
   }
   // PFFFT requires N to be a multiple of 32 for real transforms and 16 for
-  // complex transforms (with overall N >= 32 and prime factors only in {2, 3, 5}).
+  // complex transforms, with prime factors only in {2, 3, 5}.
   const std::size_t required_multiple = (kind == TransformKind::kReal) ? 32u : 16u;
   if ((n % required_multiple) != 0) {
     return false;
