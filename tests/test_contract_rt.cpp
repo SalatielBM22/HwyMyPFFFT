@@ -37,13 +37,25 @@ std::atomic<std::size_t> g_alloc_count{0};
 #endif
 
 #if defined(HWYMYPFFFT_OVERRIDE_NEW)
+namespace {
+std::atomic<bool> g_fail_allocs{false};
+}  // namespace
+
 void* operator new(std::size_t sz) {
   if (g_count_allocs.load(std::memory_order_relaxed)) {
     g_alloc_count.fetch_add(1u, std::memory_order_relaxed);
   }
-  void* p = std::malloc(sz ? sz : 1u);
+  void* p = g_fail_allocs.load(std::memory_order_relaxed) ? nullptr
+                                                          : std::malloc(sz ? sz : 1u);
   if (!p) throw std::bad_alloc();
   return p;
+}
+void* operator new(std::size_t sz, const std::nothrow_t&) noexcept {
+  try {
+    return ::operator new(sz);
+  } catch (const std::bad_alloc&) {
+    return nullptr;
+  }
 }
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
@@ -115,6 +127,140 @@ bool test_error_contracts() {
   return true;
 }
 
+// A null data pointer is reported as such, whichever entry point receives it,
+// not as a layout mismatch.
+template <typename T>
+bool test_null_spectrum_data() {
+  using hwymypffft::Direction;
+  using hwymypffft::Status;
+  hwymypffft::Plan<T> plan;
+  if (!check(hwymypffft::Plan<T>::try_create(128, hwymypffft::TransformKind::kReal, plan) ==
+                 Status::kOk, "plan for null spectrum checks")) {
+    return false;
+  }
+  std::vector<T> buf(128, T{0});
+  const auto spec = plan.bind_spectrum(buf.data());
+  const auto cspec = plan.bind_spectrum(static_cast<const T*>(buf.data()));
+  const auto none = plan.bind_spectrum(static_cast<T*>(nullptr));
+  const auto cnone = plan.bind_spectrum(static_cast<const T*>(nullptr));
+  return check(plan.transform_unordered(buf.data(), none, nullptr, Direction::kForward) ==
+                   Status::kNullPointer, "unordered: null output") &&
+         check(plan.reorder(cnone, buf.data(), Direction::kForward) == Status::kNullPointer,
+               "reorder: null input") &&
+         check(plan.zconvolve_accumulate(cnone, cspec, spec, T{1}) == Status::kNullPointer,
+               "zconvolve_accumulate: null dft_a") &&
+         check(plan.zconvolve_accumulate(cspec, cnone, spec, T{1}) == Status::kNullPointer,
+               "zconvolve_accumulate: null dft_b") &&
+         check(plan.zconvolve_accumulate(cspec, cspec, none, T{1}) == Status::kNullPointer,
+               "zconvolve_accumulate: null out") &&
+         check(plan.zconvolve_no_accu(cnone, cspec, spec, T{1}) == Status::kNullPointer,
+               "zconvolve_no_accu: null dft_a") &&
+         check(plan.zconvolve_no_accu(cspec, cnone, spec, T{1}) == Status::kNullPointer,
+               "zconvolve_no_accu: null dft_b") &&
+         check(plan.zconvolve_no_accu(cspec, cspec, none, T{1}) == Status::kNullPointer,
+               "zconvolve_no_accu: null out");
+}
+
+// With several bad arguments the first one in the documented order wins:
+// empty plan, direction, null data, spectrum layout.
+template <typename T>
+bool test_error_precedence() {
+  using hwymypffft::Direction;
+  using hwymypffft::Status;
+  hwymypffft::Plan<T> empty;
+  hwymypffft::Plan<T> plan;
+  if (!check(hwymypffft::Plan<T>::try_create(128, hwymypffft::TransformKind::kReal, plan) ==
+                 Status::kOk, "plan for precedence checks")) {
+    return false;
+  }
+  std::vector<T> buf(128, T{0});
+  const auto bad_dir = static_cast<Direction>(7);
+  const auto spec = plan.bind_spectrum(buf.data());
+  const auto cspec = plan.bind_spectrum(static_cast<const T*>(buf.data()));
+  // Null data and a layout that matches no plan.
+  const hwymypffft::UnorderedSpectrumView<T> blank{};
+  const hwymypffft::ConstUnorderedSpectrumView<T> cblank{};
+  return check(empty.transform_ordered(buf.data(), buf.data(), nullptr, bad_dir) ==
+                   Status::kNullPointer, "empty plan before direction") &&
+         check(plan.transform_ordered(nullptr, buf.data(), nullptr, bad_dir) ==
+                   Status::kInvalidArgument, "direction before null data") &&
+         check(plan.transform_unordered(buf.data(), blank, nullptr, Direction::kForward) ==
+                   Status::kNullPointer, "unordered: null data before layout") &&
+         check(plan.reorder(cblank, buf.data(), Direction::kForward) == Status::kNullPointer,
+               "reorder: null data before layout") &&
+         check(plan.zconvolve_accumulate(cblank, cspec, spec, T{1}) == Status::kNullPointer,
+               "zconvolve_accumulate: null data before layout") &&
+         check(plan.zconvolve_no_accu(cspec, cspec, blank, T{1}) == Status::kNullPointer,
+               "zconvolve_no_accu: null data before layout");
+}
+
+// try_create only replaces `out_plan` when it succeeds.
+bool test_failed_create_keeps_plan() {
+  using hwymypffft::Status;
+  hwymypffft::Plan<float> plan;
+  if (!check(hwymypffft::Plan<float>::try_create(256, hwymypffft::TransformKind::kReal, plan) ==
+                 Status::kOk, "plan to be kept")) {
+    return false;
+  }
+  std::vector<float> in(256, 1.0f), out(256, 0.0f);
+#if defined(HWYMYPFFFT_OVERRIDE_NEW)
+  g_fail_allocs.store(true, std::memory_order_relaxed);
+  const Status oom =
+      hwymypffft::Plan<float>::try_create(512, hwymypffft::TransformKind::kReal, plan);
+  g_fail_allocs.store(false, std::memory_order_relaxed);
+  if (!check(oom == Status::kAllocationFailed && plan.size() == 256u,
+             "allocation failure keeps the old plan")) {
+    return false;
+  }
+#endif
+  return check(hwymypffft::Plan<float>::try_create(17, hwymypffft::TransformKind::kReal, plan) ==
+                   Status::kInvalidSize, "invalid size is rejected") &&
+         check(plan.is_valid() && plan.size() == 256u, "failed create keeps the old plan") &&
+         check(plan.transform_ordered(in.data(), out.data(), nullptr,
+                                      hwymypffft::Direction::kForward) == Status::kOk &&
+                   std::abs(out[0] - 256.0f) < 1e-3f,
+               "kept plan still transforms");
+}
+
+// Out-of-range enumerators are rejected before anything is written. The C++
+// enums have a fixed underlying type, so these casts are well defined.
+template <typename T>
+bool test_invalid_enumerators() {
+  using hwymypffft::Direction;
+  using hwymypffft::Status;
+  using hwymypffft::TransformKind;
+  const auto bad_kind = static_cast<TransformKind>(7);
+  const auto bad_dir = static_cast<Direction>(7);
+  hwymypffft::Plan<T> plan;
+  if (!check(!hwymypffft::is_valid_transform_size(48, bad_kind), "no size is valid for kind=7") ||
+      !check(hwymypffft::Plan<T>::try_create(48, bad_kind, plan) == Status::kInvalidArgument &&
+                 !plan.is_valid(), "try_create rejects kind=7") ||
+      !check(hwymypffft::Plan<T>::try_create(16384, TransformKind::kReal, plan) == Status::kOk,
+             "large plan") ||
+      !check(hwymypffft::Plan<T>::try_create(48, bad_kind, plan) == Status::kInvalidArgument &&
+                 plan.size() == 16384u, "rejected kind keeps the plan")) {
+    return false;
+  }
+  const std::vector<T> in(16384, T{1});
+  std::vector<T> out(16384, T{9});
+  const auto cin = plan.bind_spectrum(in.data());
+  const bool rejected =
+      check(plan.transform_ordered(in.data(), out.data(), nullptr, bad_dir) ==
+                Status::kInvalidArgument, "ordered rejects dir=7") &&
+      check(plan.transform_unordered(in.data(), plan.bind_spectrum(out.data()), nullptr,
+                                     bad_dir) == Status::kInvalidArgument,
+            "unordered rejects dir=7") &&
+      check(plan.reorder(cin, out.data(), bad_dir) == Status::kInvalidArgument,
+            "reorder rejects dir=7") &&
+      check(plan.reorder(plan.bind_spectrum(static_cast<const T*>(out.data())), out.data(),
+                         bad_dir) == Status::kInvalidArgument, "in-place reorder rejects dir=7") &&
+      check(out == std::vector<T>(16384, T{9}), "rejected calls leave the output untouched");
+  // A rejected call must not keep the plan's buffer borrowed.
+  return rejected &&
+         check(plan.transform_ordered(in.data(), out.data(), nullptr, Direction::kForward) ==
+                   Status::kOk, "plan still usable after rejected calls");
+}
+
 template <typename T>
 bool test_zero_heap_allocations() {
   hwymypffft::Plan<T> plan_r, plan_c;
@@ -161,6 +307,7 @@ bool test_zero_heap_allocations() {
          check(allocs == 0u, "zero heap allocations during RT execution");
 }
 
+#if defined(HWYMYPFFFT_HAS_C_API)
 bool test_c_api() {
   hwymypffft_plan_f32* p32 = hwymypffft_new_plan_f32(128, HWYMYPFFFT_REAL);
   hwymypffft_plan_f64* p64 = hwymypffft_new_plan_f64(128, HWYMYPFFFT_COMPLEX);
@@ -181,6 +328,7 @@ bool test_c_api() {
   hwymypffft_destroy_plan_f64(p64);
   return ok;
 }
+#endif
 
 bool test_dynamic_dispatch_switching() {
   const std::int64_t all_targets = hwy::SupportedTargets();
@@ -278,14 +426,23 @@ bool test_plan_keeps_creation_target() {
 
 int main() {
   if (!test_error_contracts() ||
+      !test_null_spectrum_data<float>() ||
+      !test_null_spectrum_data<double>() ||
+      !test_error_precedence<float>() ||
+      !test_error_precedence<double>() ||
+      !test_failed_create_keeps_plan() ||
+      !test_invalid_enumerators<float>() ||
+      !test_invalid_enumerators<double>() ||
       !test_zero_heap_allocations<float>() ||
       !test_zero_heap_allocations<double>() ||
-      !test_c_api() ||
       !test_dynamic_dispatch_switching() ||
       !test_plan_keeps_creation_target<float>() ||
       !test_plan_keeps_creation_target<double>()) {
     return 1;
   }
-  std::printf("All contract, RT zero-allocation, C API, and dynamic dispatch tests passed.\n");
+#if defined(HWYMYPFFFT_HAS_C_API)
+  if (!test_c_api()) return 1;
+#endif
+  std::printf("All contract, RT zero-allocation and dynamic dispatch tests passed.\n");
   return 0;
 }

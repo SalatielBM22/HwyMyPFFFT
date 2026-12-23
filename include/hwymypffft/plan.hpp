@@ -24,6 +24,9 @@ inline constexpr std::size_t kMaxTransformSize = (std::size_t{1} << 26);
 
 [[nodiscard]] constexpr bool is_valid_transform_size(std::size_t n,
                                                      TransformKind kind) noexcept {
+  if (kind != TransformKind::kReal && kind != TransformKind::kComplex) {
+    return false;
+  }
   if (n < kMinTransformSize || n > kMaxTransformSize) {
     return false;
   }
@@ -58,7 +61,10 @@ class Plan {
   Plan& operator=(const Plan&) = delete;
 
   // Fallible factory: allocates aligned twiddle tables and internal scratch once.
-  // Never throws; returns Status::kOk and populates `out_plan` on success.
+  // Never throws; returns Status::kOk and populates `out_plan` on success. On
+  // failure `out_plan` is left as it was, so replacing a plan holds both for a
+  // moment; assign `Plan{}` first if that peak matters. A bad `kind` is reported
+  // before a bad `n`.
   [[nodiscard]] static Status try_create(std::size_t n,
                                          TransformKind kind,
                                          Plan& out_plan) noexcept;
@@ -82,6 +88,10 @@ class Plan {
   }
 
   // Real-time safe execution entry points (zero heap allocations, noexcept).
+  //
+  // Argument errors are reported in this order: empty plan (kNullPointer),
+  // direction (kInvalidArgument), null data (kNullPointer), spectrum layout
+  // (kIncompatibleSpectrum). Nothing is written when one is reported.
   //
   // Thread safety: any number of threads may share one Plan<T>.
   //   - With a `scratch` buffer of their own (scratch_elements() scalars, not

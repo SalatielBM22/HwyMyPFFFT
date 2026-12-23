@@ -138,6 +138,18 @@ if(HWYMYPFFFT_BUILD_TESTS)
   hwymypffft_apply_compile_options(hwymypffft_ergun)
   add_test(NAME hwymypffft_ergun COMMAND hwymypffft_ergun)
 
+  if(HWYMYPFFFT_BUILD_C_API)
+    add_executable(hwymypffft_c_api
+      tests/test_c_api.c
+    )
+    target_link_libraries(hwymypffft_c_api
+      PRIVATE
+        HwyMyPFFFT::hwymypffft
+    )
+    hwymypffft_apply_compile_options(hwymypffft_c_api)
+    add_test(NAME hwymypffft_c_api COMMAND hwymypffft_c_api)
+  endif()
+
   add_executable(hwymypffft_contract_rt
     tests/test_contract_rt.cpp
   )

@@ -25,6 +25,10 @@
 namespace hwymypffft {
 namespace {
 
+constexpr bool is_direction(Direction dir) noexcept {
+  return dir == Direction::kForward || dir == Direction::kBackward;
+}
+
 HWY_EXPORT(QueryTargetName);
 HWY_EXPORT_T(QueryActiveLanesF32, QueryActiveLanes<float>);
 HWY_EXPORT_T(QueryActiveLanesF64, QueryActiveLanes<double>);
@@ -175,7 +179,9 @@ Plan<T>& Plan<T>::operator=(Plan&&) noexcept = default;
 
 template <typename T>
 Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) noexcept {
-  out_plan.impl_.reset();
+  if (kind != TransformKind::kReal && kind != TransformKind::kComplex) {
+    return Status::kInvalidArgument;
+  }
   if (!is_valid_transform_size(n, kind)) {
     return Status::kInvalidSize;
   }
@@ -306,7 +312,13 @@ Status Plan<T>::transform_unordered(const T* input,
                                     UnorderedSpectrumView<T> output,
                                     T* scratch,
                                     Direction dir) const noexcept {
-  if (!impl_ || input == nullptr) {
+  if (!impl_) {
+    return Status::kNullPointer;
+  }
+  if (!is_direction(dir)) {
+    return Status::kInvalidArgument;
+  }
+  if (input == nullptr || output.data == nullptr) {
     return Status::kNullPointer;
   }
   if (!output.is_valid_for(spectrum_layout())) {
@@ -330,7 +342,13 @@ Status Plan<T>::transform_ordered(const T* input,
                                   T* output,
                                   T* scratch,
                                   Direction dir) const noexcept {
-  if (!impl_ || input == nullptr || output == nullptr) {
+  if (!impl_) {
+    return Status::kNullPointer;
+  }
+  if (!is_direction(dir)) {
+    return Status::kInvalidArgument;
+  }
+  if (input == nullptr || output == nullptr) {
     return Status::kNullPointer;
   }
   const auto run = [&](T* work) {
@@ -350,7 +368,13 @@ template <typename T>
 Status Plan<T>::reorder(ConstUnorderedSpectrumView<T> input,
                         T* output,
                         Direction dir) const noexcept {
-  if (!impl_ || output == nullptr) {
+  if (!impl_) {
+    return Status::kNullPointer;
+  }
+  if (!is_direction(dir)) {
+    return Status::kInvalidArgument;
+  }
+  if (input.data == nullptr || output == nullptr) {
     return Status::kNullPointer;
   }
   if (!input.is_valid_for(spectrum_layout())) {
@@ -374,7 +398,7 @@ Status Plan<T>::zconvolve_accumulate(ConstUnorderedSpectrumView<T> dft_a,
                                        ConstUnorderedSpectrumView<T> dft_b,
                                        UnorderedSpectrumView<T> out,
                                        T scale) const noexcept {
-  if (!impl_) {
+  if (!impl_ || dft_a.data == nullptr || dft_b.data == nullptr || out.data == nullptr) {
     return Status::kNullPointer;
   }
   const SpectrumLayoutTag expected = spectrum_layout();
@@ -395,7 +419,7 @@ Status Plan<T>::zconvolve_no_accu(ConstUnorderedSpectrumView<T> dft_a,
                                     ConstUnorderedSpectrumView<T> dft_b,
                                     UnorderedSpectrumView<T> out,
                                     T scale) const noexcept {
-  if (!impl_) {
+  if (!impl_ || dft_a.data == nullptr || dft_b.data == nullptr || out.data == nullptr) {
     return Status::kNullPointer;
   }
   const SpectrumLayoutTag expected = spectrum_layout();

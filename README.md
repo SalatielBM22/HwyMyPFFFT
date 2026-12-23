@@ -145,15 +145,16 @@ ctest --test-dir build-static --output-on-failure
 ```
 
 ### 4. Test Suite & Oracles
-Six test executables run under Release Dynamic, Release Static, and ASan+UBSan:
+Seven test executables (six with `-DHWYMYPFFFT_BUILD_C_API=OFF`) run under Release Dynamic, Release Static, and ASan+UBSan:
 - `hwymypffft_smoke`: Public API smoke & basic contract checks.
 - `hwymypffft_parity`: Full upstream `marton78/pffft` parity (`N = 32..65536`, 24 complex + 23 real mixed-radix $2^a 3^b 5^c$ sizes, `float` & `double`, in-place & out-of-place, unaligned `+1` scalar offset buffers, Parseval identity, circular convolution via `zconvolve_accumulate` and `zconvolve_no_accu`).
 - `hwymypffft_ergun`: Ergün (1995) $O(N \log N)$ algebraic verification (impulse, linearity, circular time-shift), 5 BMOA numerical stress families (catastrophic cancellation, dynamic range $10^6$, mixed magnitudes, near-subnormal/zero, Nyquist alternating), and dyadic tone bit-exactness.
-- `hwymypffft_contract_rt`: Error contracts (`InvalidSize`, `NullPointer`, `IncompatibleSpectrum`, C API opaque handles), zero-heap-allocation proof (`alloc_count == 0` via custom `operator new`), and runtime `hwy::DisableTargets` target-switching verification (complex `N = 128` only, so wide AVX-512 kernels are not exercised by it).
+- `hwymypffft_contract_rt`: Error contracts (`InvalidSize`, `NullPointer`, `IncompatibleSpectrum`, `InvalidArgument`, their order, null spectrum data, a failed `try_create` keeping the plan, C API opaque handles), zero-heap-allocation proof (`alloc_count == 0` via custom `operator new`), and runtime `hwy::DisableTargets` target-switching verification (complex `N = 128` only, so wide AVX-512 kernels are not exercised by it).
+- `hwymypffft_c_api`: the error contract of the C API, compiled as C: null pointers, out-of-range `kind` and `direction`, untouched outputs.
 - `hwymypffft_widths`: Multi-width kernel verification (`W = 1, 2, 4` for `float`; `W = 1, 2` for `double`; real & complex) against upstream `marton78/pffft`.
 - `hwymypffft_threads`: one plan shared by four threads; every result must be bit-identical to the single-thread one.
 
-A seventh CTest entry, `hwymypffft_bench_isa`, runs the benchmark briefly on every target the CPU offers, with its numerical gate (native builds with benchmarks on; needs Python 3).
+One more CTest entry, `hwymypffft_bench_isa`, runs the benchmark briefly on every target the CPU offers, with its numerical gate (native builds with benchmarks on; needs Python 3).
 
 #### 169-Bit Quantized-Input Oracle (`mpmath`, `dps=50`)
 Evaluated on exact quantized input bytes $x_q$ (never pre-quantized analytical spectra):
@@ -271,4 +272,4 @@ Values rounded per ABNT NBR 5891:2014; `Ratio = median(PFFFT) / median(HwyMyPFFF
 
 ## License
 
-BSD 3-Clause License (preserving the original PFFFT license by Julien Pommier, Márton Danóczy, and FFTPACK by Paul N. Swarztrauber). See [`LICENSE`](LICENSE).
+BSD 3-Clause License (preserving the original PFFFT license by Julien Pommier, Márton Danóczy, and FFTPACK by Paul N. Swarztrauber). See [`LICENSE`](LICENSE), which also carries the notices of Hayati Ayguen and Dario Mambro and the UCAR FFTPACK license.
