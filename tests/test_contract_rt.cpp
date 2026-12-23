@@ -364,7 +364,12 @@ bool test_dynamic_dispatch_switching() {
         return false;
       }
       std::vector<float> out(2u * n);
-      (void)plan.transform_ordered(inp.data(), out.data(), nullptr, hwymypffft::Direction::kForward);
+      if (!check(plan.transform_ordered(inp.data(), out.data(), nullptr,
+                                        hwymypffft::Direction::kForward) == hwymypffft::Status::kOk,
+                 "transform under forced target")) {
+        hwy::DisableTargets(0);
+        return false;
+      }
       std::printf("  Dispatch target tested: %s (N=%zu, lanes=%zu)\n",
                   plan.active_target_name(), n, plan.simd_lanes());
       if (!have_ref) {

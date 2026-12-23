@@ -93,11 +93,63 @@ bool test_size(std::size_t n, double tolerance) {
   }
 
   // In place: the conversion over its input, the product over the signal spectrum.
+  const std::vector<T> signal = X;
   ok = plan.zconvert_zero_phase(plan.bind_spectrum(static_cast<const T*>(H.data())),
                                 plan.bind_spectrum(H.data()), T{1}) == Status::kOk &&
        plan.zconvolve_zero_phase(xs, plan.bind_spectrum(static_cast<const T*>(H.data())), xs) ==
            Status::kOk;
-  return check(ok && H == Hzp && X == Y, "in place matches out of place", n);
+  if (!check(ok && H == Hzp && X == Y, "in place matches out of place", n)) return false;
+
+  // The product over the filter spectrum, then all three the same.
+  std::vector<T> over_filter = Hzp, all = Hzp, squared(n);
+  const auto view = [&](std::vector<T>& v) { return plan.bind_spectrum(v.data()); };
+  const auto read = [&](const std::vector<T>& v) { return plan.bind_spectrum(v.data()); };
+  ok = plan.zconvolve_zero_phase(read(signal), read(over_filter), view(over_filter)) ==
+           Status::kOk &&
+       plan.zconvolve_zero_phase(read(Hzp), read(Hzp), view(squared)) == Status::kOk &&
+       plan.zconvolve_zero_phase(read(all), read(all), view(all)) == Status::kOk;
+  return check(ok && over_filter == Y && all == squared, "output over the filter", n);
+}
+
+// A filter that is not centred has imaginary parts. The conversion zeroes every
+// one and keeps the Nyquist value, which sits among them, scaled like the rest.
+template <typename T>
+bool test_conversion_layout(std::size_t n, double tolerance) {
+  Plan<T> plan;
+  if (!check(Plan<T>::try_create(n, TransformKind::kReal, plan) == Status::kOk, "plan", n)) {
+    return false;
+  }
+  std::vector<T> h(n, T{0}), H(n), Hzp(n, T{7});
+  h[1] = T(1);
+  h[3] = T(-0.5);
+  h[n / 4] = T(0.25);
+  const T scale = T(3);
+  const T* spectrum = H.data();
+  if (!check(plan.transform_unordered(h.data(), plan.bind_spectrum(H.data()), nullptr,
+                                      Direction::kForward) == Status::kOk &&
+                 plan.zconvert_zero_phase(plan.bind_spectrum(spectrum),
+                                          plan.bind_spectrum(Hzp.data()), scale) == Status::kOk,
+             "conversion status", n)) {
+    return false;
+  }
+  // Blocks of [lanes real | lanes imaginary]; FFTPACK order for one lane.
+  const std::size_t lanes = plan.simd_lanes();
+  const double factor = static_cast<double>(scale) / static_cast<double>(n);
+  bool had_imaginary = false;
+  for (std::size_t i = 0; i < n; ++i) {
+    const bool nyquist = i == (lanes == 1u ? n - 1u : lanes);
+    const bool imaginary =
+        !nyquist && (lanes == 1u ? i != 0u && i % 2u == 0u : i % (2u * lanes) >= lanes);
+    if (imaginary) {
+      had_imaginary = had_imaginary || H[i] != T{0};
+      if (!check(Hzp[i] == T{0}, "imaginary part zeroed", n)) return false;
+    } else if (!check(std::abs(static_cast<double>(Hzp[i]) - factor * static_cast<double>(H[i])) <=
+                          tolerance,
+                      "real part scaled", n)) {
+      return false;
+    }
+  }
+  return check(had_imaginary, "the filter has imaginary parts", n);
 }
 
 template <typename T>
@@ -137,7 +189,10 @@ bool test_errors() {
 
 bool run_on_current_target() {
   for (const std::size_t n : {32u, 64u, 96u, 128u, 160u, 384u, 512u, 1024u}) {
-    if (!test_size<float>(n, 1e-4) || !test_size<double>(n, 1e-12)) return false;
+    if (!test_size<float>(n, 1e-4) || !test_size<double>(n, 1e-12) ||
+        !test_conversion_layout<float>(n, 1e-6) || !test_conversion_layout<double>(n, 1e-14)) {
+      return false;
+    }
   }
   return test_errors<float>() && test_errors<double>();
 }
