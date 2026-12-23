@@ -14,8 +14,17 @@ if(HWYMYPFFFT_BUILD_PFFFT_COMPAT)
   )
   # Upstream's header names, in a folder of this project: a real PFFFT installed
   # in the same prefix keeps its include/pffft.
+  if(HWYMYPFFFT_BUILD_PFFASTCONV)
+    install(TARGETS hwymypffft_pffastconv EXPORT HwyMyPFFFTTargets
+      ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    )
+    set(HWYMYPFFFT_COMPAT_HEADER_PATTERN "*.h*")
+  else()
+    set(HWYMYPFFFT_COMPAT_HEADER_PATTERN "pffft*.h*")
+  endif()
   install(DIRECTORY ${PROJECT_SOURCE_DIR}/compat/include/pffft
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hwymypffft/compat
+    FILES_MATCHING PATTERN "${HWYMYPFFFT_COMPAT_HEADER_PATTERN}"
   )
 endif()
 if(HWYMYPFFFT_BUILD_C_API)

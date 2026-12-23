@@ -17,6 +17,7 @@ A direct port of [`marton78/pffft`](https://github.com/marton78/pffft) at commit
 | `src/kernels/zero_phase-inl.hpp` | Zero-phase conversion and multiply | `zconvert_zp`, `zconvolve_zp` |
 | `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp` | Per-target entry points, dispatch, `Plan<T>` | `pffft_dispatch.*`, `src/variants/` |
 | `compat/include/pffft/`, `compat/src/` | `HwyMyPFFFT::pffft`: upstream's headers, verbatim, over `Plan<T>` | `pffft.h` |
+| `compat/upstream/` | `HwyMyPFFFT::pffastconv`: upstream's source, verbatim, over the library above | `pffastconv.c` |
 
 ## Width and dispatch
 
