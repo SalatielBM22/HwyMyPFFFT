@@ -1,0 +1,6 @@
+file,arch,cpu,run,dispatch
+x86-epyc-7763.csv,x86-64,EPYC 7763,51170999419,AVX2
+x86-xeon-6975p-c.csv,x86-64,Xeon 6975P-C,51174661773,AVX3_SPR
+x86-xeon-8370c.csv,x86-64,Xeon 8370C,51178312939,AVX3_DL
+arm-neoverse-n2.csv,ARM64,Neoverse-N2,51170999419,SVE2_128
+arm-neoverse-v3.csv,ARM64,Neoverse-V3,51174661773,SVE2_128

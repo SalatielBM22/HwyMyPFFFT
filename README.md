@@ -199,6 +199,10 @@ python3 scripts/bench_isa.py --bench-bin build-rel/hwymypffft_bench --cpu 1
 
 Each runnable Highway target is timed against the upstream variant of the same width. Method, CI results and known gaps: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
+![Each SIMD target against upstream PFFFT, one panel per CPU](docs/bench/targets.png)
+
+Above 1.00 this library is faster. Per-operation charts are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md#charts).
+
 ### Single target on a phone
 
 Reproduce pinned on a performance core (example: CPU 7, ARM Cortex-A78 @ 2.5 GHz):
