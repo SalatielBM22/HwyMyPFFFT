@@ -33,7 +33,8 @@ Moving this traffic into the finalize tile (`tile_scratch`, reached through a po
 
 - A stack address materialized into a general-purpose register and then dereferenced is not recognized.
 - Only the namespace given on the command line is audited. CI audits `N_AVX2`.
-- SSE2, SSE4 and AVX-512 builds have stack traffic in a few kernels (Clang 20: `PassCplx8` and `RadB5` on SSE; `RealPreprocess<float, 16>` on AVX-512). They are not gated.
+- SSE2, SSE4 and AVX-512 builds have stack traffic in a few kernels (Clang 20: `PassCplx8` and `RadB5` on SSE; on AVX-512 the `float` 16-lane `RealFinalize`, `CplxFinalize`, `RealPreprocess` and `CplxPreprocess`, with 30 to 140 vector stack instructions in their loops and frames of 1.4 to 3.8 KB). They are not gated.
+- The AVX-512 spills came in with the register transposes and the dedicated 16-point DFT. They were accepted because the kernels are faster with them (measurements in pull request #6).
 - AArch64 is audited by hand, not in CI.
 
 ## Tests

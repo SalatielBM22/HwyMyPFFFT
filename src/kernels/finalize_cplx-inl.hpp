@@ -99,6 +99,7 @@ HWY_INLINE void DftWideInTile(D d,
                               T* HWY_RESTRICT ti,
                               const double* HWY_RESTRICT w_twiddles) noexcept {
   if constexpr (hn::MaxLanes(D{}) >= 16u) {
+    static_assert(hn::MaxLanes(D{}) <= 16u, "DftWideInTile is written for 16 lanes");
     HWY_DASSERT(hn::Lanes(d) == 16u);
     auto e0r = VLoad(d, tr, 0u), e0i = VLoad(d, ti, 0u);
     auto o0r = VLoad(d, tr, 1u), o0i = VLoad(d, ti, 1u);
