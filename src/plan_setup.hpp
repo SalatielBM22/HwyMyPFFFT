@@ -273,8 +273,8 @@ inline void InitFinalizeTwiddles(std::size_t n,
 //   w_tw[2*m + 0] = cos(2*pi*m / (2*lanes))
 //   w_tw[2*m + 1] = sin(2*pi*m / (2*lanes))
 // Covers all runtime angles needed by RealFinalize/RealPreprocess edge blocks
-// (W >= 2, including W = 8 AVX2) and DftWideInTile (W >= 16 AVX-512/SVE/RVV)
-// with zero std::cos/std::sin calls in hot execution paths.
+// (W = 2 and W >= 8; four lanes write them out) and DftWideInTile (W >= 16
+// AVX-512/SVE/RVV) with zero std::cos/std::sin calls in hot execution paths.
 inline void InitWideTwiddles(std::size_t lanes, double* w_tw) noexcept {
   const std::size_t period = 2u * lanes;
   for (std::size_t m = 0; m < period; ++m) {
