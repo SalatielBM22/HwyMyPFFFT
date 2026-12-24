@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ARCHES = ("x86-64", "arm64")
-FILES = ("results.csv", "manifest.json", "summary.md", "speedup.png", "throughput.png",
+FILES = ("results.csv", "mixed.csv", "manifest.json", "summary.md", "speedup.png", "throughput.png",
          "targets.png")
 ATTEMPTS = 3
 

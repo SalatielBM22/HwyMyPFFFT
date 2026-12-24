@@ -71,7 +71,7 @@ A/A noise: median 0.36%, worst cell 12.2%.
 | `hosts/<machine>/` | runs on real hardware | you, with the commands below |
 | `snapshots/<date>/` | frozen records | nothing regenerates them |
 
-A report directory holds `results.csv` (one row per type, operation, size and target, with medians, A/A drift, tail latencies and the SNR gate), `manifest.json` (commit, compiler, CPU, Highway and PFFFT revisions, settings), `summary.md` and three charts. The tables above and in the main README are generated from `results.csv` and `manifest.json`: do not edit them by hand.
+A report directory holds `results.csv` (one row per type, operation, size and target, with medians, A/A drift, tail latencies and the SNR gate), `mixed.csv` (the same columns for the mixed sizes), `manifest.json` (commit, compiler, CPU, Highway and PFFFT revisions, settings), `summary.md` and three charts. The tables above and in the main README are generated from `results.csv` and `manifest.json`: do not edit them by hand.
 
 ## Measuring a machine
 
@@ -92,6 +92,7 @@ One target, or a few sizes: `hwymypffft_bench --list-targets`, then `--target NA
 
 - One process links both libraries and interleaves them in Fisher-Yates random order. A second instance of this library, with its own buffers, is the A/A noise probe.
 - `bench_isa.py` times eight sizes, `N = 64 … 1048576`, each four times the previous, with 15 rounds and 200 per-call samples per cell.
+- It then times `N = 96, 480, 960, 1536, 4800, 19200, 48000`, sizes with factors of 3 and 5, several of which run four lanes wide. They go to `mixed.csv` and to their own tables in `summary.md`, and no mean in these documents includes them.
 - The library holds several Highway targets and each one the CPU runs is forced in turn. Upstream dispatches on its own, so each target is compared with the closest upstream variant:
 
 | Target of this library | Upstream variant |
