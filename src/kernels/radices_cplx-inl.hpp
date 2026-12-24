@@ -403,7 +403,8 @@ HWY_INLINE bool LastPassWritesPairs(std::size_t nf, const detail::PassGeom* pass
 // that holds the result. from_pairs: the input is interleaved and is not work1,
 // which the first pass writes. to_pairs: the last pass writes interleaved. Each
 // needs the matching FirstPassReadsPairs or LastPassWritesPairs, and saves the
-// sweep that would deinterleave or interleave on its own.
+// sweep that would deinterleave or interleave on its own. When there is only
+// one pass, a caller sets only one of the two.
 template <int kFsign, class D, typename T = hn::TFromD<D>>
 HWY_INLINE T* RunComplexPasses(D d,
                                std::size_t nf,
