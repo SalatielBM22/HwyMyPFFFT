@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# compat/include holds upstream's headers, verbatim, under upstream's own notices.
+# compat/include and compat/upstream hold upstream's files, verbatim, under upstream's own notices.
 FOLDERS = ("include", "src", "tests", "bench", "compat/src")
 SUFFIXES = {".h", ".c", ".hpp", ".cpp"}
 HEADER_LINES = 5

@@ -27,7 +27,7 @@ cmake -S . -B build-scalar -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build-scalar -j
 ```
 
-Options: `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS`, `HWYMYPFFFT_BUILD_C_API`, `HWYMYPFFFT_BUILD_PFFFT_COMPAT` (all `ON`), `HWYMYPFFFT_INSTALL` (`ON` at top level), `HWYMYPFFFT_ENABLE_SVE`, `HWYMYPFFFT_STATIC_DISPATCH`, `HWYMYPFFFT_ENABLE_SANITIZERS` (all `OFF`). The configure step downloads Highway and upstream PFFFT.
+Options: `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS`, `HWYMYPFFFT_BUILD_C_API`, `HWYMYPFFFT_BUILD_PFFFT_COMPAT`, `HWYMYPFFFT_BUILD_PFFASTCONV` (all `ON`), `HWYMYPFFFT_INSTALL` (`ON` at top level), `HWYMYPFFFT_ENABLE_SVE`, `HWYMYPFFFT_STATIC_DISPATCH`, `HWYMYPFFFT_ENABLE_SANITIZERS` (all `OFF`). The configure step downloads Highway and upstream PFFFT.
 
 ## Test Commands
 
@@ -55,6 +55,8 @@ ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
 | `hwymypffft_zero_phase` | zero-phase filtering against a direct circular convolution, on every target |
 | `hwymypffft_upstream_{float,double,cpp}` | upstream's own `test_pffft.c` and `test_pffft.cpp`, run against `HwyMyPFFFT::pffft` |
 | `hwymypffft_pffft_compat` | what that library does differently: size helpers, names, a shared setup with `work == NULL` |
+| `hwymypffft_upstream_fastconv{,_sym,_direct}` | upstream's own `PFFASTCONV` tests, as its quick run: 124 to 144 taps (two of those lengths with `--sym`) |
+| `hwymypffft_pffastconv_modes` | what those leave out: one-FFT complex data, correlation, blocks up to 8192, against a direct convolution |
 | `hwymypffft_bench_isa` | the benchmark on every target the CPU has, with its SNR gate |
 
 Script checks:
@@ -79,7 +81,7 @@ python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity
 | Anything that claims speed | an old-against-new benchmark on one host (below) |
 | README code blocks | `check_quickstart.py` |
 | Public headers, CMake targets or install rules | `check_install.py` |
-| `compat/` | the `upstream_*` and `pffft_compat` tests, and `check_install.py` |
+| `compat/` | the `upstream_*`, `pffft_compat` and `pffastconv_modes` tests, and `check_install.py` |
 
 `hwymypffft_parity` compares both precisions with upstream (`float` SNR above 120 dB, `double` above 290 dB). The reference for accuracy is the 50-digit oracle, `scripts/verify_oracle_mpmath.py`, which works from the quantized input bytes: do not settle a `double` question with another double-precision library. The oracle covers complex transforms in both directions and real forward, at `N` = 32, 64, 96, 128, 160 and 256, and complex ones also at 16 and 48; real backward and larger sizes rest on the parity and round-trip tests.
 
@@ -125,7 +127,7 @@ python3 scripts/bench_isa.py --bench-bin build-rel/hwymypffft_bench --cpu 1   # 
 
 - C++20, no extensions; the C wrapper's header must compile as C.
 - `include/hwymypffft/` public headers, `src/kernels/*-inl.hpp` per-target code, `tests/test_*.cpp`, `bench/`, `scripts/*.py`.
-- `compat/include/pffft/` holds upstream's headers verbatim: take them from upstream, never edit them. `compat/src/` implements them over `Plan<T>`.
+- `compat/include/pffft/` holds upstream's headers and `compat/upstream/` its sources that need only those headers: both verbatim, take them from upstream and never edit them. `compat/src/` implements the headers over `Plan<T>`.
 - Keep a source file at 150–400 lines; split it above 600. Never recreate upstream's single large implementation header.
 - Every C or C++ file starts with the copyright lines that `scripts/check_headers.py` requires. Ported files keep the upstream authors.
 

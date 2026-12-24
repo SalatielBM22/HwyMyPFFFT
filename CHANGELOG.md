@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 - Complex transforms of 16 points, the smallest size upstream takes.
 - Zero-phase filtering: `Plan::zconvert_zero_phase` and `Plan::zconvolve_zero_phase`.
 - `HwyMyPFFFT::pffft`, the `pffft.h`, `pffft_double.h` and `pffft.hpp` API over this library, tested with upstream's own tests.
+- `HwyMyPFFFT::pffastconv`, upstream's `PFFASTCONV` fast convolution, built over that library and tested with upstream's own tests.
 
 ### Changed
 

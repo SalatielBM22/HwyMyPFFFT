@@ -64,6 +64,7 @@ def main() -> int:
 
     c_api = cache_value(args.build, "HWYMYPFFFT_BUILD_C_API") != "OFF"
     compat = cache_value(args.build, "HWYMYPFFFT_BUILD_PFFFT_COMPAT") != "OFF"
+    fastconv = compat and cache_value(args.build, "HWYMYPFFFT_BUILD_PFFASTCONV") != "OFF"
     with tempfile.TemporaryDirectory() as tmp:
         prefix, build = pathlib.Path(tmp) / "prefix", pathlib.Path(tmp) / "consumer"
         run(["cmake", "--install", args.build, "--prefix", prefix])
@@ -85,6 +86,7 @@ def main() -> int:
              f"-DHwyMyPFFFT_DIR={package.parent}",
              f"-DCONSUMER_C={'ON' if c_api else 'OFF'}",
              f"-DCONSUMER_PFFFT={'ON' if compat else 'OFF'}",
+             f"-DCONSUMER_PFFASTCONV={'ON' if fastconv else 'OFF'}",
              "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF"])
         highway = pathlib.Path(cache_value(build, "hwy_DIR")).resolve()
         if not highway.is_relative_to(prefix.resolve()):
@@ -93,6 +95,7 @@ def main() -> int:
         run(["cmake", "--build", build, "-j"])
         names = ["consumer_cpp"] + ["consumer_c"] * c_api
         names += ["consumer_pffft", "consumer_pffft_cpp"] * compat
+        names += ["consumer_pffastconv"] * fastconv
         for name in names:
             print(f"OK {name}: {run([build / name]).strip()}")
         print("OK consumer_shared: built")

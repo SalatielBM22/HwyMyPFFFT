@@ -131,6 +131,15 @@ What differs:
 - Buffers need no alignment.
 - With `work == NULL`, arrays above 16 KiB use the setup's own buffer, and the stack only while another thread holds it. Smaller ones take 16 to 18 KiB of stack whatever `N`, where upstream takes in proportion to `N`: on a thread with a small stack, pass `work`.
 
+## Fast convolution
+
+`HwyMyPFFFT::pffastconv` is upstream's `PFFASTCONV`, its source unchanged, over that library: FIR filtering of a long `float` signal in FFT-sized blocks. Include `pffft/pffastconv.h` and link it; the `pffft.h` library comes with it, and so does the need for `LANGUAGES C CXX`. Upstream's two tests of it run here. `pffastconv_simd_size()` is 4, like `pffft_simd_size()`, so the block sizes it picks match an upstream build with 4-lane SIMD.
+
+Two things its header does not say, both true of upstream's build as well:
+
+- Arguments are not checked: `filterLen` must be at least 1. `pffastconv_new_setup` returns `NULL` above 2^25 + 1 taps (2^24 + 1 with `PFFASTCONV_CPLX_SINGLE_FFT`).
+- With `PFFASTCONV_CPLX_SINGLE_FFT` the direct input and output flags are honoured, not ignored: those buffers then hold `2 * blockLen` floats.
+
 ## Build options
 
 | CMake option | Default | Effect |
@@ -139,6 +148,7 @@ What differs:
 | `HWYMYPFFFT_ENABLE_SVE` | `OFF` | Also allow `SVE2_128`, `SVE2` and `SVE` on ARM64; which get built depends on the compiler (Clang 21: only `SVE2_128`). Off because `SVE2_128` was slower than NEON where measured. GCC with SVE enabled in its flags keeps them regardless. |
 | `HWYMYPFFFT_BUILD_C_API` | `ON` | The C wrapper. |
 | `HWYMYPFFFT_BUILD_PFFFT_COMPAT` | `ON` | `HwyMyPFFFT::pffft`, the `pffft.h` API. |
+| `HWYMYPFFFT_BUILD_PFFASTCONV` | `ON` | `HwyMyPFFFT::pffastconv`; needs the one above. |
 | `HWYMYPFFFT_INSTALL` | `ON` at top level | Install rules, for the library and Highway. `OFF` when another project includes this one. |
 | `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS` | `ON` | Both also download upstream PFFFT. |
 | `HWYMYPFFFT_ENABLE_SANITIZERS` | `OFF` | ASan + UBSan. |
@@ -146,7 +156,7 @@ What differs:
 ## What it does not do
 
 - No splitting of large arrays into cache-sized blocks, which upstream does.
-- None of upstream's `PFFASTCONV` or `PFDSP`.
+- None of upstream's `PFDSP`.
 - The eight-lane complex kernels upstream added after the ported commit (`4d219e1`) are not here.
 - RISC-V and WebAssembly targets have not been tested.
 

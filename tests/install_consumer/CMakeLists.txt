@@ -27,6 +27,15 @@ if(CONSUMER_PFFFT)
   set_target_properties(consumer_pffft_cpp PROPERTIES CXX_STANDARD 14 CXX_EXTENSIONS OFF)
 endif()
 
+option(CONSUMER_PFFASTCONV "Also build the PFFASTCONV consumer (needs HwyMyPFFFT::pffastconv)" ON)
+if(CONSUMER_PFFASTCONV)
+  add_executable(consumer_pffastconv pffastconv.c)
+  target_link_libraries(consumer_pffastconv PRIVATE HwyMyPFFFT::pffastconv)
+  if(NOT MSVC)
+    target_link_libraries(consumer_pffastconv PRIVATE m)
+  endif()
+endif()
+
 # A plugin or a language binding links the static library into a shared one.
 add_library(consumer_shared SHARED main.cpp)
 target_link_libraries(consumer_shared PRIVATE HwyMyPFFFT::hwymypffft)
