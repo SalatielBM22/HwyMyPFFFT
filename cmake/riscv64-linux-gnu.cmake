@@ -13,7 +13,9 @@ set(CMAKE_CXX_FLAGS_INIT "-march=rv64gcv")
 # Static, so that QEMU needs no RISC-V system root to run a test.
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")
 
+# -cpu max: the cross libc of newer distributions is built for the RVA23
+# profile, whose extensions the plain rv64 model leaves out.
 set(HWYMYPFFFT_QEMU_VLEN 128 CACHE STRING "Vector length in bits that QEMU emulates")
 find_program(HWYMYPFFFT_QEMU NAMES qemu-riscv64 qemu-riscv64-static REQUIRED)
 set(CMAKE_CROSSCOMPILING_EMULATOR
-    "${HWYMYPFFFT_QEMU};-cpu;rv64,v=true,vlen=${HWYMYPFFFT_QEMU_VLEN},elen=64")
+    "${HWYMYPFFFT_QEMU};-cpu;max,vlen=${HWYMYPFFFT_QEMU_VLEN}")
