@@ -21,6 +21,7 @@
 #include "src/kernels/radices_real-inl.hpp"
 #include "src/kernels/reorder-inl.hpp"
 #include "src/kernels/split_cplx-inl.hpp"
+#include "src/kernels/split_real-inl.hpp"
 #include "src/kernels/zero_phase-inl.hpp"
 
 HWY_BEFORE_NAMESPACE();
@@ -179,17 +180,24 @@ HWY_INLINE Status TransformInternal(D d,
 
   // A split transform leaves its blocks side by side: the next sweep over
   // them, CplxFinalize or the final interleave, reads them in order.
-  const std::size_t levels = (kind == TransformKind::kComplex)
-                                 ? detail::SplitLevels(total_scalars * sizeof(T), nf, passes,
-                                                       split_bytes)
-                                 : 0u;
+  const std::size_t levels = detail::SplitLevels(total_scalars * sizeof(T), nf, passes,
+                                                 split_bytes);
   const int split = (levels != 0u) ? 1 : 0;
 
   if (dir == Direction::kForward) {
     ib = (nf_odd ? 0 : 1) ^ (ordered ? 1 : 0);
     if (kind == TransformKind::kReal) {
-      T* res = RunRealForwardPasses(d, nf, passes, input, buff[ib], buff[!ib], pass_twiddles);
-      ib = (res == buff[0]) ? 0 : 1;
+      if (split != 0) {
+        if (input == buff[ib]) ib = !ib;  // the gather is a permutation
+        GatherBlocks(d, total_scalars / w, SplitOrder(levels, passes, total_scalars / w), input,
+                     buff[ib]);
+        RunRealForwardBlock(d, 0u, levels, nf, passes, buff[ib], buff[!ib], total_scalars,
+                            pass_twiddles);
+        ib ^= static_cast<int>(nf & 1u);
+      } else {
+        T* res = RunRealForwardPasses(d, nf, passes, input, buff[ib], buff[!ib], pass_twiddles);
+        ib = (res == buff[0]) ? 0 : 1;
+      }
       RealFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
       ib = !ib;
     } else {
@@ -231,8 +239,17 @@ HWY_INLINE Status TransformInternal(D d,
 
     if (kind == TransformKind::kReal) {
       RealPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
-      T* res = RunRealBackwardPasses(d, nf, passes, buff[ib], buff[0], buff[1], pass_twiddles);
-      ib = (res == buff[0]) ? 0 : 1;
+      if (split != 0) {
+        RunRealBackwardBlock(d, 0u, levels, nf, passes, buff[ib], buff[!ib], total_scalars,
+                             pass_twiddles);
+        const int res = ib ^ static_cast<int>(nf & 1u);
+        SpreadBlocks(d, total_scalars / w, SplitOrder(levels, passes, total_scalars / w),
+                     buff[res], buff[res ^ 1]);
+        ib = res ^ 1;
+      } else {
+        T* res = RunRealBackwardPasses(d, nf, passes, buff[ib], buff[0], buff[1], pass_twiddles);
+        ib = (res == buff[0]) ? 0 : 1;
+      }
     } else {
       CplxPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
       if (split != 0) {

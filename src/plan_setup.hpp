@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <hwy/detect_compiler_arch.h>
 
 #include "hwymypffft/plan.hpp"
 
@@ -306,16 +307,27 @@ inline void BuildPassPlan(std::size_t n_sub,
   }
 }
 
-// Complex transforms of arrays from over kSplitAboveBytes to kSplitUpToBytes
-// run block by block. Measured on an x86 server and an ARM64 phone, splitting
+// Transforms of arrays from over kSplitAboveBytes to kSplitUpToBytes run
+// block by block. Measured on an x86 server and an ARM64 phone, splitting
 // gains from 1 MiB to 16 MiB (up to 1.45x), loses at 64 MiB in double
 // (0.82x to 0.95x) and gains nothing where the array and the scratch fit L2.
 inline constexpr std::size_t kSplitAboveBytes = std::size_t{512} << 10;
 inline constexpr std::size_t kSplitUpToBytes = std::size_t{16} << 20;
 
-// The split_bytes of a plan whose complex array takes array_bytes.
-constexpr std::size_t SplitThreshold(std::size_t array_bytes) noexcept {
-  return array_bytes <= kSplitUpToBytes ? kSplitAboveBytes : static_cast<std::size_t>(-1);
+// A real split adds a sweep of its own, to gather the input or to spread the
+// result. On the ARM64 phone that lost 15% to 20% up to 1 MiB and gained
+// nothing reliable up to 2 MiB, so real arrays start splitting later there.
+#if HWY_ARCH_ARM_A64
+inline constexpr std::size_t kRealSplitAboveBytes = std::size_t{2} << 20;
+#else
+inline constexpr std::size_t kRealSplitAboveBytes = kSplitAboveBytes;
+#endif
+
+// The split_bytes of a plan whose array takes array_bytes.
+constexpr std::size_t SplitThreshold(std::size_t array_bytes, bool real) noexcept {
+  const std::size_t above = real ? kRealSplitAboveBytes : kSplitAboveBytes;
+  const bool splits = array_bytes > above && array_bytes <= kSplitUpToBytes;
+  return splits ? kSplitAboveBytes : static_cast<std::size_t>(-1);
 }
 
 // How many times a long complex transform is split into blocks: while a block

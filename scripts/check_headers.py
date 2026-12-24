@@ -29,7 +29,7 @@ PORTED = frozenset({
     *(f"src/kernels/{name}-inl.hpp" for name in (
         "convolve", "finalize_cplx", "finalize_real", "radices_cplx", "radices_real",
         "radices_real_bwd", "radices_real_fwd", "reorder", "simd_ops", "split_cplx",
-        "zero_phase")),
+        "split_real", "zero_phase")),
 })
 
 

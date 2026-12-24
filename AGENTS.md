@@ -49,7 +49,7 @@ ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
 | `hwymypffft_ergun` | algebraic identities (impulse, linearity, shift) and numerical stress inputs |
 | `hwymypffft_c_api` | the C wrapper, compiled as C: error contract, reorder and convolution results |
 | `hwymypffft_contract_rt` | error order, no allocation in execution, run-time target switching |
-| `hwymypffft_split` | split complex transforms give bit for bit what the unsplit ones give, on every width; the split policy; plans past the threshold against upstream |
+| `hwymypffft_split` | split complex and real transforms give bit for bit what the unsplit ones give, on every width; the split policy; plans past the threshold against upstream |
 | `hwymypffft_widths` | every kernel width the target has, from 1 lane up, against upstream; whole-line radix-4 stores |
 | `hwymypffft_dispatch_policy` | the width rule and the ARM64 target list |
 | `hwymypffft_threads` | one plan shared by four threads, bit-identical results |

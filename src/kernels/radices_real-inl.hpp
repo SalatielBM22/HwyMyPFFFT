@@ -24,6 +24,49 @@ namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
 
+// One forward pass over l1 groups, which may be fewer than the pass has in the
+// full-length transform: a split runs it block by block.
+template <class D, typename T = hn::TFromD<D>>
+HWY_INLINE void RunRealForwardPass(D d,
+                                   const detail::PassGeom& pass,
+                                   std::size_t l1,
+                                   const T* in,
+                                   T* out,
+                                   const T* twiddles) noexcept {
+  const std::size_t ip = pass.ip;
+  const std::size_t ido = pass.ido;
+  const T* wa = twiddles + pass.wa_offset;
+
+  switch (ip) {
+    case 8:
+      RadF8(d, l1, in, out);
+      break;
+    case 6:
+      RadF6(d, l1, in, out);
+      break;
+    case 5:
+      RadF5(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido, wa + 3u * ido);
+      break;
+    case 4:
+      if constexpr (HWY_ARCH_ARM_A64) {
+        if (4u * l1 * ido * hn::Lanes(d) * sizeof(T) >= kWholeLineMinBytes) {
+          RadF4Lines(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
+          break;
+        }
+      }
+      RadF4(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
+      break;
+    case 3:
+      RadF3(d, ido, l1, in, out, wa, wa + ido);
+      break;
+    case 2:
+      RadF2(d, ido, l1, in, out, wa);
+      break;
+    default:
+      break;
+  }
+}
+
 template <class D, typename T = hn::TFromD<D>>
 HWY_INLINE T* RunRealForwardPasses(D d,
                                    std::size_t nf,
@@ -36,39 +79,7 @@ HWY_INLINE T* RunRealForwardPasses(D d,
   T* out = (in == work2) ? work1 : work2;
 
   for (std::size_t k = nf; k-- > 0;) {
-    const std::size_t ip = passes[k].ip;
-    const std::size_t l1 = passes[k].l1;
-    const std::size_t ido = passes[k].ido;
-    const T* wa = twiddles + passes[k].wa_offset;
-
-    switch (ip) {
-      case 8:
-        RadF8(d, l1, in, out);
-        break;
-      case 6:
-        RadF6(d, l1, in, out);
-        break;
-      case 5:
-        RadF5(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido, wa + 3u * ido);
-        break;
-      case 4:
-        if constexpr (HWY_ARCH_ARM_A64) {
-          if (4u * l1 * ido * hn::Lanes(d) * sizeof(T) >= kWholeLineMinBytes) {
-            RadF4Lines(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
-            break;
-          }
-        }
-        RadF4(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
-        break;
-      case 3:
-        RadF3(d, ido, l1, in, out, wa, wa + ido);
-        break;
-      case 2:
-        RadF2(d, ido, l1, in, out, wa);
-        break;
-      default:
-        break;
-    }
+    RunRealForwardPass(d, passes[k], passes[k].l1, in, out, twiddles);
 
     if (out == work2) {
       out = work1;
@@ -79,6 +90,49 @@ HWY_INLINE T* RunRealForwardPasses(D d,
     }
   }
   return const_cast<T*>(in);
+}
+
+// One backward pass over l1 groups, which may be fewer than the pass has in the
+// full-length transform: a split runs it block by block.
+template <class D, typename T = hn::TFromD<D>>
+HWY_INLINE void RunRealBackwardPass(D d,
+                                    const detail::PassGeom& pass,
+                                    std::size_t l1,
+                                    const T* in,
+                                    T* out,
+                                    const T* twiddles) noexcept {
+  const std::size_t ip = pass.ip;
+  const std::size_t ido = pass.ido;
+  const T* wa = twiddles + pass.wa_offset;
+
+  switch (ip) {
+    case 8:
+      RadB8(d, l1, in, out);
+      break;
+    case 6:
+      RadB6(d, l1, in, out);
+      break;
+    case 5:
+      RadB5(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido, wa + 3u * ido);
+      break;
+    case 4:
+      if constexpr (HWY_ARCH_ARM_A64) {
+        if (4u * l1 * ido * hn::Lanes(d) * sizeof(T) >= kWholeLineMinBytes) {
+          RadB4Lines(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
+          break;
+        }
+      }
+      RadB4(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
+      break;
+    case 3:
+      RadB3(d, ido, l1, in, out, wa, wa + ido);
+      break;
+    case 2:
+      RadB2(d, ido, l1, in, out, wa);
+      break;
+    default:
+      break;
+  }
 }
 
 template <class D, typename T = hn::TFromD<D>>
@@ -93,39 +147,7 @@ HWY_INLINE T* RunRealBackwardPasses(D d,
   T* out = (in == work2) ? work1 : work2;
 
   for (std::size_t k = 0; k < nf; ++k) {
-    const std::size_t ip = passes[k].ip;
-    const std::size_t l1 = passes[k].l1;
-    const std::size_t ido = passes[k].ido;
-    const T* wa = twiddles + passes[k].wa_offset;
-
-    switch (ip) {
-      case 8:
-        RadB8(d, l1, in, out);
-        break;
-      case 6:
-        RadB6(d, l1, in, out);
-        break;
-      case 5:
-        RadB5(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido, wa + 3u * ido);
-        break;
-      case 4:
-        if constexpr (HWY_ARCH_ARM_A64) {
-          if (4u * l1 * ido * hn::Lanes(d) * sizeof(T) >= kWholeLineMinBytes) {
-            RadB4Lines(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
-            break;
-          }
-        }
-        RadB4(d, ido, l1, in, out, wa, wa + ido, wa + 2u * ido);
-        break;
-      case 3:
-        RadB3(d, ido, l1, in, out, wa, wa + ido);
-        break;
-      case 2:
-        RadB2(d, ido, l1, in, out, wa);
-        break;
-      default:
-        break;
-    }
+    RunRealBackwardPass(d, passes[k], passes[k].l1, in, out, twiddles);
 
     if (out == work2) {
       out = work1;

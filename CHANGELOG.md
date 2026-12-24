@@ -20,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 
 ### Changed
 
-- Complex transforms whose array is over 512 KiB and at most 16 MiB run block by block, as upstream's split transforms do, in less time. The results are bit for bit those of this library's unsplit passes.
+- Complex and real transforms whose array is over 512 KiB and at most 16 MiB (real ones on ARM64: over 2 MiB) run block by block, as upstream's split transforms do, in less time. The results are bit for bit those of this library's unsplit passes.
 - The default ARM64 build no longer includes the `SVE2_128`, `SVE2` and `SVE` targets (`HWYMYPFFFT_ENABLE_SVE` restores them).
 
 ### Fixed

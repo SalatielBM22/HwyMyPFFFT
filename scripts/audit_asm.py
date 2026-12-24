@@ -35,7 +35,7 @@ SIMD_TYPE_RE = re.compile(r"hwy::N_\w+::Simd<([^,<>]+),\s*(\d+)(?:ul|u)?,\s*-?\d
 HOT_PATTERNS = (
     "PassCplx", "RadF", "RadB", "CplxFinalize", "CplxPreprocess",
     "RealFinalize", "RealPreprocess", "RunReorder",
-    "ZConvolveAccumulate", "ZConvolveNoAccu",
+    "ZConvolveAccumulate", "ZConvolveNoAccu", "GatherBlocks", "SpreadBlocks",
 )
 
 AARCH64_MEM_OPS = (
