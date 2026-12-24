@@ -315,7 +315,7 @@ inline constexpr std::size_t kSplitAboveBytes = std::size_t{512} << 10;
 inline constexpr std::size_t kSplitUpToBytes = std::size_t{16} << 20;
 
 // A real split adds a sweep of its own, to gather the input or to spread the
-// result. On the ARM64 phone that lost 15% to 20% up to 1 MiB and gained
+// result. On the ARM64 phone that lost up to 24% at 0.75 to 1 MiB and gained
 // nothing reliable up to 2 MiB, so real arrays start splitting later there.
 #if HWY_ARCH_ARM_A64
 inline constexpr std::size_t kRealSplitAboveBytes = std::size_t{2} << 20;

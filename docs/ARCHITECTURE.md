@@ -41,7 +41,7 @@ A pass with `l1 == 1` leaves independent blocks behind it, and what is left is e
 
 Complex blocks are decimated in frequency both ways, so their results are interleaved by the sweep that follows anyway: the finalize going forward, the final interleave going backward. A real transform needs one sweep of its own: going forward the input is gathered into blocks before them, going backward their results are spread back after them.
 
-The bounds are measurements on one x86-64 server and one ARM64 phone, described in pull requests 15 and 17: splitting gained from 1 MiB to 16 MiB, gained nothing where the array and its scratch already fit L2, and lost 5% to 18% in complex `double` at 64 MiB. The real split needs a sweep of its own, and on the phone it lost 15% to 20% up to 1 MiB, hence the later start there.
+The bounds are measurements on one x86-64 server and one ARM64 phone, described in pull requests 15 and 17: splitting gained from 1 MiB to 16 MiB, gained nothing where the array and its scratch already fit L2, and lost 5% to 18% in complex `double` at 64 MiB. The real split needs a sweep of its own, and on the phone it lost up to 24% at 0.75 to 1 MiB, hence the later start there.
 
 ## Vector-length rules
 
