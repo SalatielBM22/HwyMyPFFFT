@@ -96,7 +96,7 @@ bool all_widths() {
   // Powers of two, and factors 3 and 5 so every radix takes a turn as the split.
   for (const std::size_t n : {256u, 1024u, 4096u, 8192u, 2304u, 6400u, 3840u, 16384u, 65536u}) {
     if (!same_bits(hn::CappedTag<T, 1>{}, n) || !same_bits(hn::CappedTag<T, 2>{}, n) ||
-        !same_bits(hn::ScalableTag<T>{}, n)) {
+        !same_bits(hwymypffft::HWY_NAMESPACE::WideTag<T>{}, n)) {
       return false;
     }
   }
