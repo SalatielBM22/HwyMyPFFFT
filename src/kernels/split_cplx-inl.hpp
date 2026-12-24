@@ -19,6 +19,7 @@
 #endif
 
 #include <cstddef>
+#include <cstdint>
 
 #include "src/kernels/finalize_cplx-inl.hpp"
 #include "src/kernels/radices_cplx-inl.hpp"
@@ -85,7 +86,7 @@ class SplitOrder {
       : levels_(levels) {
     std::size_t length = count;
     for (std::size_t l = 0; l < levels; ++l) {
-      radix_[l] = passes[l].ip;
+      radix_[l] = static_cast<std::uint8_t>(passes[l].ip);
       length /= passes[l].ip;
       block_[l] = length;
       digit_[l] = 0;
@@ -109,9 +110,11 @@ class SplitOrder {
  private:
   std::size_t levels_;
   std::size_t pos_ = 0;
-  std::size_t radix_[detail::kIfacMaxSize];
   std::size_t block_[detail::kIfacMaxSize];
-  std::size_t digit_[detail::kIfacMaxSize];
+  // A radix is at most 8, so a byte holds it and its digit. The cursor is
+  // passed by value.
+  std::uint8_t radix_[detail::kIfacMaxSize];
+  std::uint8_t digit_[detail::kIfacMaxSize];
 };
 
 // A CplxFinalize source over the blocks a split forward transform left. It

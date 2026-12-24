@@ -36,9 +36,9 @@ On ARM64 the `SVE2_128`, `SVE2` and `SVE` targets are not built by default: on 1
 
 ## Long complex transforms
 
-A pass with `l1 == 1` leaves independent blocks behind it, and what is left is each block's own DFT, with the same twiddles. A complex plan whose array is over 512 KiB and at most 16 MiB therefore finishes one block while it is in cache before it starts the next, splitting again while a block is over 512 KiB and has more than two passes left. The blocks' results are interleaved by the sweep that follows anyway: the finalize going forward, the final interleave going backward. The results are bit for bit those of the unsplit passes (`hwymypffft_split`).
+A pass with `l1 == 1` leaves independent blocks behind it, and what is left is each block's own DFT, with the same twiddles. A complex plan whose array is over 512 KiB and at most 16 MiB therefore finishes one block before it starts the next, so that a block that fits a cache level stays in it, splitting again while a block is over 512 KiB and has more than two passes left. A transform running with one lane, as in a scalar-only build, is never split. The blocks' results are interleaved by the sweep that follows anyway: the finalize going forward, the final interleave going backward. The results are bit for bit those of the unsplit passes (`hwymypffft_split`).
 
-The bounds are measurements, on an x86 server and an ARM64 phone: splitting gained from 1 MiB to 16 MiB, gained nothing where the array and its scratch already fit L2, and lost 5% to 18% in `double` at 64 MiB.
+The bounds are measurements on one x86-64 server and one ARM64 phone, described in pull request 15: splitting gained from 1 MiB to 16 MiB, gained nothing where the array and its scratch already fit L2, and lost 5% to 18% in `double` at 64 MiB.
 
 ## Vector-length rules
 

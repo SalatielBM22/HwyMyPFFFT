@@ -284,6 +284,7 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
 
   impl->nf = static_cast<std::size_t>(impl->ifac[1]);
   detail::BuildPassPlan(n_sub, impl->ifac, kind == TransformKind::kComplex, impl->passes);
+  // Read by complex transforms only, whose array is 2n values.
   impl->split_bytes = detail::SplitThreshold(2u * n * sizeof(T));
 
   out_plan.impl_ = std::move(impl);
