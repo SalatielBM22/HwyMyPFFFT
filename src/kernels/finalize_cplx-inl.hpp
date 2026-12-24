@@ -132,22 +132,19 @@ HWY_INLINE void DftWideInTile(D d,
   }
 }
 
-// The (re, im) vector pairs a finalize reads, one call each, in element order.
+// The (re, im) vector pairs of an array, as a finalize reads them.
 template <typename T>
 struct PairsInOrder {
-  const T* at;
-  std::size_t step;
-  HWY_INLINE const T* Next() noexcept {
-    const T* const here = at;
-    at += step;
-    return here;
-  }
+  const T* in;
+  std::size_t scalars;  // in one pair
+  HWY_INLINE const T* Pair(std::size_t k) const noexcept { return in + k * scalars; }
 };
 
-// `source.Next()` returns the next pair: PairsInOrder for an array, a split
-// transform's cursor otherwise.
+// `source.Pair(k)` returns the k-th pair and is called once per k, in order:
+// PairsInOrder for an array, a cursor over a split transform's blocks otherwise.
+// Inlined into one named kernel per source, so the audit sees each.
 template <class D, class Source, typename T = hn::TFromD<D>>
-HWY_NOINLINE void CplxFinalizeFrom(D d,
+HWY_INLINE void CplxFinalizeFrom(D d,
                                    std::size_t ncvec,
                                    Source source,
                                    T* HWY_RESTRICT out,
@@ -157,7 +154,7 @@ HWY_NOINLINE void CplxFinalizeFrom(D d,
   const std::size_t w = hn::Lanes(d);
   if (w == 1u) {
     for (std::size_t k = 0; k < ncvec; ++k) {
-      const T* const pair = source.Next();
+      const T* const pair = source.Pair(k);
       out[2u * k] = pair[0];
       out[2u * k + 1u] = pair[1];
     }
@@ -169,8 +166,9 @@ HWY_NOINLINE void CplxFinalizeFrom(D d,
   if (w == 2u) {
     for (std::size_t b = 0; b < dk; ++b) {
       const std::size_t base = 4u * b, eb = 2u * b;
-      const T* const p0 = source.Next();
-      const T* const p1 = source.Next();
+      const std::size_t k = 2u * b;
+      const T* const p0 = source.Pair(k + 0u);
+      const T* const p1 = source.Pair(k + 1u);
       auto r0 = VLoad(d, p0, 0), i0 = VLoad(d, p0, 1);
       auto r1 = VLoad(d, p1, 0), i1 = VLoad(d, p1, 1);
       Transpose2x2(d, r0, r1);
@@ -189,10 +187,11 @@ HWY_NOINLINE void CplxFinalizeFrom(D d,
   if (w == 4u) {
     for (std::size_t b = 0; b < dk; ++b) {
       const std::size_t base = 8u * b, eb = 6u * b;
-      const T* const p0 = source.Next();
-      const T* const p1 = source.Next();
-      const T* const p2 = source.Next();
-      const T* const p3 = source.Next();
+      const std::size_t k = 4u * b;
+      const T* const p0 = source.Pair(k + 0u);
+      const T* const p1 = source.Pair(k + 1u);
+      const T* const p2 = source.Pair(k + 2u);
+      const T* const p3 = source.Pair(k + 3u);
       auto r0 = VLoad(d, p0, 0), i0 = VLoad(d, p0, 1);
       auto r1 = VLoad(d, p1, 0), i1 = VLoad(d, p1, 1);
       auto r2 = VLoad(d, p2, 0), i2 = VLoad(d, p2, 1);
@@ -223,14 +222,15 @@ HWY_NOINLINE void CplxFinalizeFrom(D d,
   if (w == 8u) {
     for (std::size_t b = 0; b < dk; ++b) {
       const std::size_t base = 16u * b, eb = 14u * b;
-      const T* const p0 = source.Next();
-      const T* const p1 = source.Next();
-      const T* const p2 = source.Next();
-      const T* const p3 = source.Next();
-      const T* const p4 = source.Next();
-      const T* const p5 = source.Next();
-      const T* const p6 = source.Next();
-      const T* const p7 = source.Next();
+      const std::size_t k = 8u * b;
+      const T* const p0 = source.Pair(k + 0u);
+      const T* const p1 = source.Pair(k + 1u);
+      const T* const p2 = source.Pair(k + 2u);
+      const T* const p3 = source.Pair(k + 3u);
+      const T* const p4 = source.Pair(k + 4u);
+      const T* const p5 = source.Pair(k + 5u);
+      const T* const p6 = source.Pair(k + 6u);
+      const T* const p7 = source.Pair(k + 7u);
       auto r0 = VLoad(d, p0, 0), i0 = VLoad(d, p0, 1);
       auto r1 = VLoad(d, p1, 0), i1 = VLoad(d, p1, 1);
       auto r2 = VLoad(d, p2, 0), i2 = VLoad(d, p2, 1);
@@ -267,7 +267,7 @@ HWY_NOINLINE void CplxFinalizeFrom(D d,
   for (std::size_t b = 0; b < dk; ++b) {
     const std::size_t base = 2u * w * b, eb = 2u * (w - 1u) * b;
     const T* rows[hn::MaxLanes(D{})];
-    for (std::size_t j = 0; j < w; ++j) rows[j] = source.Next();
+    for (std::size_t j = 0; j < w; ++j) rows[j] = source.Pair(b * w + j);
     TransposeByOctets(d, w, [&](std::size_t j) { return rows[j]; },
                       [&](std::size_t c) { return tr + c * w; });
     TransposeByOctets(d, w, [&](std::size_t j) { return rows[j] + w; },
@@ -287,13 +287,13 @@ HWY_NOINLINE void CplxFinalizeFrom(D d,
 }
 
 template <class D, typename T = hn::TFromD<D>>
-HWY_INLINE void CplxFinalize(D d,
-                             std::size_t ncvec,
-                             const T* HWY_RESTRICT in,
-                             T* HWY_RESTRICT out,
-                             const T* HWY_RESTRICT e,
-                             const double* HWY_RESTRICT w_twiddles,
-                             T* HWY_RESTRICT tile_scratch) noexcept {
+HWY_NOINLINE void CplxFinalize(D d,
+                               std::size_t ncvec,
+                               const T* HWY_RESTRICT in,
+                               T* HWY_RESTRICT out,
+                               const T* HWY_RESTRICT e,
+                               const double* HWY_RESTRICT w_twiddles,
+                               T* HWY_RESTRICT tile_scratch) noexcept {
   CplxFinalizeFrom(d, ncvec, PairsInOrder<T>{in, 2u * hn::Lanes(d)}, out, e, w_twiddles,
                    tile_scratch);
 }

@@ -20,6 +20,7 @@
 
 #include <cstddef>
 
+#include "src/kernels/finalize_cplx-inl.hpp"
 #include "src/kernels/radices_cplx-inl.hpp"
 #include "src/plan_setup.hpp"
 
@@ -113,14 +114,28 @@ class SplitOrder {
   std::size_t digit_[detail::kIfacMaxSize];
 };
 
-// A CplxFinalize source over the blocks a split forward transform left.
+// A CplxFinalize source over the blocks a split forward transform left. It
+// takes the pairs in order, so the cursor does not need to be told which.
 template <typename T>
 struct PairsOfBlocks {
   const T* blocks;
   std::size_t lanes;
   SplitOrder order;
-  HWY_INLINE const T* Next() noexcept { return blocks + 2u * lanes * order.NextPosition(); }
+  HWY_INLINE const T* Pair(std::size_t) noexcept {
+    return blocks + 2u * lanes * order.NextPosition();
+  }
 };
+
+template <class D, typename T = hn::TFromD<D>>
+HWY_NOINLINE void CplxFinalizeSplit(D d,
+                                    std::size_t ncvec,
+                                    PairsOfBlocks<T> source,
+                                    T* HWY_RESTRICT out,
+                                    const T* HWY_RESTRICT e,
+                                    const double* HWY_RESTRICT w_twiddles,
+                                    T* HWY_RESTRICT tile_scratch) noexcept {
+  CplxFinalizeFrom(d, ncvec, source, out, e, w_twiddles, tile_scratch);
+}
 
 }  // namespace HWY_NAMESPACE
 }  // namespace hwymypffft

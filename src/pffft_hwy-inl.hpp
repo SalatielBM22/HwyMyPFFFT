@@ -204,8 +204,8 @@ HWY_INLINE Status TransformInternal(D d,
       if (split != 0) {
         RunComplexSplit<-1>(d, levels, nf, passes, tmp, buff[!ib], total_scalars, pass_twiddles);
         ib ^= static_cast<int>(nf & 1u);
-        CplxFinalizeFrom(d, ncvec,
-                         PairsOfBlocks<T>{buff[ib], w, SplitOrder(levels, passes, ncvec)},
+        CplxFinalizeSplit(d, ncvec,
+                          PairsOfBlocks<T>{buff[ib], w, SplitOrder(levels, passes, ncvec)},
                          buff[!ib], e_twiddles, w_twiddles, tile_scratch);
       } else {
         T* res = RunComplexPasses<-1>(d, nf, passes, tmp, buff[!ib], buff[ib], pass_twiddles);
