@@ -186,6 +186,7 @@ struct Plan<T>::Impl {
   detail::KernelWidth width = detail::KernelWidth::kNative;
   KernelTable<T> kernels;
   std::size_t scratch_count = 0;
+  std::size_t split_bytes = 0;
   const char* target_name = "unknown";
   int ifac[detail::kIfacMaxSize]{};
   detail::PassGeom passes[detail::kIfacMaxSize]{};
@@ -283,6 +284,7 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
 
   impl->nf = static_cast<std::size_t>(impl->ifac[1]);
   detail::BuildPassPlan(n_sub, impl->ifac, kind == TransformKind::kComplex, impl->passes);
+  impl->split_bytes = detail::SplitThreshold(2u * n * sizeof(T));
 
   out_plan.impl_ = std::move(impl);
   return Status::kOk;
@@ -356,7 +358,7 @@ Status Plan<T>::transform_unordered(const T* input,
     return impl_->kernels.transform(
         input, output.data, work, impl_->e_twiddles.get(), impl_->pass_twiddles.get(),
         impl_->w_twiddles.get(), impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind,
-        dir, false);
+        dir, false, impl_->split_bytes);
   };
   if (scratch != nullptr && scratch != output.data && scratch != input) {
     return run(scratch);
@@ -383,7 +385,7 @@ Status Plan<T>::transform_ordered(const T* input,
     return impl_->kernels.transform(
         input, output, work, impl_->e_twiddles.get(), impl_->pass_twiddles.get(),
         impl_->w_twiddles.get(), impl_->n, impl_->ncvec, impl_->nf, impl_->passes, impl_->kind,
-        dir, true);
+        dir, true, impl_->split_bytes);
   };
   if (scratch != nullptr && scratch != output && scratch != input) {
     return run(scratch);

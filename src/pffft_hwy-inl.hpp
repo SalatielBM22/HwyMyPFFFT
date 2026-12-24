@@ -20,6 +20,7 @@
 #include "src/kernels/radices_cplx-inl.hpp"
 #include "src/kernels/radices_real-inl.hpp"
 #include "src/kernels/reorder-inl.hpp"
+#include "src/kernels/split_cplx-inl.hpp"
 #include "src/kernels/zero_phase-inl.hpp"
 
 HWY_BEFORE_NAMESPACE();
@@ -134,7 +135,8 @@ HWY_INLINE Status TransformInternal(D d,
                                     const detail::PassGeom* passes,
                                     TransformKind kind,
                                     Direction dir,
-                                    bool ordered) noexcept {
+                                    bool ordered,
+                                    std::size_t split_bytes) noexcept {
   const std::size_t w = hn::Lanes(d);
   const std::size_t total_scalars = (kind == TransformKind::kReal) ? n : (2u * n);
   const bool nf_odd = (nf & 1u) != 0u;
@@ -175,6 +177,14 @@ HWY_INLINE Status TransformInternal(D d,
     return Status::kOk;
   }
 
+  // A split transform leaves its blocks side by side: the next sweep over
+  // them, CplxFinalize or the final interleave, reads them in order.
+  const std::size_t levels = (kind == TransformKind::kComplex)
+                                 ? detail::SplitLevels(total_scalars * sizeof(T), nf, passes,
+                                                       split_bytes)
+                                 : 0u;
+  const int split = (levels != 0u) ? 1 : 0;
+
   if (dir == Direction::kForward) {
     ib = (nf_odd ? 0 : 1) ^ (ordered ? 1 : 0);
     if (kind == TransformKind::kReal) {
@@ -191,9 +201,17 @@ HWY_INLINE Status TransformInternal(D d,
         VStore(re, d, tmp, 2u * k);
         VStore(im, d, tmp, 2u * k + 1u);
       }
-      T* res = RunComplexPasses<-1>(d, nf, passes, tmp, buff[!ib], buff[ib], pass_twiddles);
-      ib = (res == buff[0]) ? 0 : 1;
-      CplxFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+      if (split != 0) {
+        RunComplexSplit<-1>(d, levels, nf, passes, tmp, buff[!ib], total_scalars, pass_twiddles);
+        ib ^= static_cast<int>(nf & 1u);
+        CplxFinalizeFrom(d, ncvec,
+                         PairsOfBlocks<T>{buff[ib], w, SplitOrder(levels, passes, ncvec)},
+                         buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+      } else {
+        T* res = RunComplexPasses<-1>(d, nf, passes, tmp, buff[!ib], buff[ib], pass_twiddles);
+        ib = (res == buff[0]) ? 0 : 1;
+        CplxFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+      }
       ib = !ib;
     }
     if (ordered) {
@@ -201,7 +219,7 @@ HWY_INLINE Status TransformInternal(D d,
       ib = !ib;
     }
   } else {
-    ib = nf_odd ? 1 : 0;
+    ib = (nf_odd ? 1 : 0) ^ split;
     const T* pre_in = input;
     if (ordered) {
       if (input == buff[!ib]) ib = !ib;
@@ -217,12 +235,28 @@ HWY_INLINE Status TransformInternal(D d,
       ib = (res == buff[0]) ? 0 : 1;
     } else {
       CplxPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
-      T* res = RunComplexPasses<+1>(d, nf, passes, buff[ib], buff[0], buff[1], pass_twiddles);
-      ib = (res == buff[0]) ? 0 : 1;
-      for (std::size_t k = 0; k < ncvec; ++k) {
-        const auto re = VLoad(d, buff[ib], 2u * k);
-        const auto im = VLoad(d, buff[ib], 2u * k + 1u);
-        hn::StoreInterleaved2(re, im, d, buff[ib] + 2u * k * w);
+      if (split != 0) {
+        RunComplexSplit<+1>(d, levels, nf, passes, buff[ib], buff[!ib], total_scalars,
+                            pass_twiddles);
+        const int res = ib ^ static_cast<int>(nf & 1u);
+        const T* blocks = buff[res];
+        T* ordered_out = buff[res ^ 1];
+        SplitOrder order(levels, passes, ncvec);
+        for (std::size_t k = 0; k < ncvec; ++k) {
+          const std::size_t pos = order.NextPosition();
+          const auto re = VLoad(d, blocks, 2u * pos);
+          const auto im = VLoad(d, blocks, 2u * pos + 1u);
+          hn::StoreInterleaved2(re, im, d, ordered_out + 2u * k * w);
+        }
+        ib = res ^ 1;
+      } else {
+        T* res = RunComplexPasses<+1>(d, nf, passes, buff[ib], buff[0], buff[1], pass_twiddles);
+        ib = (res == buff[0]) ? 0 : 1;
+        for (std::size_t k = 0; k < ncvec; ++k) {
+          const auto re = VLoad(d, buff[ib], 2u * k);
+          const auto im = VLoad(d, buff[ib], 2u * k + 1u);
+          hn::StoreInterleaved2(re, im, d, buff[ib] + 2u * k * w);
+        }
       }
     }
   }
@@ -246,10 +280,11 @@ Status TransformScalable(const T* in,
                          const detail::PassGeom* passes,
                          TransformKind kind,
                          Direction dir,
-                         bool ordered) {
+                         bool ordered,
+                         std::size_t split_bytes) {
   const WideTag<T> d;
   return TransformInternal(d, in, out, scratch, e_twiddles, pass_twiddles,
-                           w_twiddles, n, ncvec, nf, passes, kind, dir, ordered);
+                           w_twiddles, n, ncvec, nf, passes, kind, dir, ordered, split_bytes);
 }
 
 template <typename T>
@@ -265,10 +300,11 @@ Status TransformCapped4(const T* in,
                         const detail::PassGeom* passes,
                         TransformKind kind,
                         Direction dir,
-                        bool ordered) {
+                        bool ordered,
+                        std::size_t split_bytes) {
   const hn::CappedTag<T, 4> d;
   return TransformInternal(d, in, out, scratch, e_twiddles, pass_twiddles,
-                           w_twiddles, n, ncvec, nf, passes, kind, dir, ordered);
+                           w_twiddles, n, ncvec, nf, passes, kind, dir, ordered, split_bytes);
 }
 
 template <typename T>
@@ -284,14 +320,15 @@ Status TransformCapped8(const T* in,
                         const detail::PassGeom* passes,
                         TransformKind kind,
                         Direction dir,
-                        bool ordered) {
+                        bool ordered,
+                        std::size_t split_bytes) {
   if constexpr (kHasEightLaneTier<T>) {
     const hn::CappedTag<T, 8> d;
     return TransformInternal(d, in, out, scratch, e_twiddles, pass_twiddles,
-                             w_twiddles, n, ncvec, nf, passes, kind, dir, ordered);
+                             w_twiddles, n, ncvec, nf, passes, kind, dir, ordered, split_bytes);
   } else {
     return TransformScalable<T>(in, out, scratch, e_twiddles, pass_twiddles,
-                                w_twiddles, n, ncvec, nf, passes, kind, dir, ordered);
+                                w_twiddles, n, ncvec, nf, passes, kind, dir, ordered, split_bytes);
   }
 }
 

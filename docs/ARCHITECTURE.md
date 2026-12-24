@@ -10,6 +10,7 @@ A direct port of [`marton78/pffft`](https://github.com/marton78/pffft) at commit
 | `src/plan_setup.hpp` | Factorization, twiddle tables, pass geometry | `src/pffft_common.c` |
 | `src/kernels/simd_ops-inl.hpp` | Complex arithmetic, loads and stores, transposes | `src/simd/` |
 | `src/kernels/radices_cplx-inl.hpp` | Complex passes: radix 2, 3, 4, 5, 6, 8 | `passf*` / `passb*` |
+| `src/kernels/split_cplx-inl.hpp` | Long complex transforms, block by block | `cfft_split_ps` |
 | `src/kernels/radices_real*-inl.hpp` | Real passes, forward and backward | `radf*` / `radb*` |
 | `src/kernels/finalize*-inl.hpp` | Final combine and initial split across lanes | finalize / preprocess |
 | `src/kernels/reorder-inl.hpp` | Ordered and unordered layouts | `pffft_zreorder` |
@@ -32,6 +33,12 @@ A plan cannot always use the target's full width: the decomposition over `W` lan
 Targets of four lanes or fewer always run at their own width. So on AVX-512 `float` (16 lanes), a real transform runs 16 wide if `N` is a multiple of 512, eight wide if a multiple of 128, and four wide otherwise. Vectors are capped at 512 bits.
 
 On ARM64 the `SVE2_128`, `SVE2` and `SVE` targets are not built by default: on 128-bit SVE2 cores they were slower than NEON ([measurement](benchmarks/snapshots/2026-12-23/README.md)). `SVE_256` is not left out, but Highway 1.4.0 builds it only with GCC or Clang 22 and later, and it has not been run on such a CPU. `src/target_policy.hpp` lists the builds this does not apply to.
+
+## Long complex transforms
+
+A pass with `l1 == 1` leaves independent blocks behind it, and what is left is each block's own DFT, with the same twiddles. A complex plan whose array is over 512 KiB and at most 16 MiB therefore finishes one block while it is in cache before it starts the next, splitting again while a block is over 512 KiB and has more than two passes left. The blocks' results are interleaved by the sweep that follows anyway: the finalize going forward, the final interleave going backward. The results are bit for bit those of the unsplit passes (`hwymypffft_split`).
+
+The bounds are measurements, on an x86 server and an ARM64 phone: splitting gained from 1 MiB to 16 MiB, gained nothing where the array and its scratch already fit L2, and lost 5% to 18% in `double` at 64 MiB.
 
 ## Vector-length rules
 
@@ -62,7 +69,7 @@ Creating, moving or destroying a plan needs exclusive access; everything else ma
 
 Measured against upstream on hosted runners ([results](benchmarks/README.md), [five-CPU snapshot](benchmarks/snapshots/2026-12-23/README.md)):
 
-- Large `N` on the Intel Xeon measured: upstream splits big arrays into cache-sized blocks and this port does not.
+- Large real transforms: upstream splits them into cache-sized blocks and this port does not, which shows most in `double`.
 - Convolution at `N = 64`.
 - `float` on the SSE targets, and `double` where the Highway vector is narrower than upstream's.
 

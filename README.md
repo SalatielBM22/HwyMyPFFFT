@@ -155,9 +155,9 @@ Two things its header does not say, both true of upstream's build as well:
 
 ## What it does not do
 
-- No splitting of large arrays into cache-sized blocks, which upstream does.
+- Real transforms are not split into cache-sized blocks, which upstream does. Complex ones are, for arrays over 512 KiB and up to 16 MiB.
 - None of upstream's `PFDSP`.
-- The eight-lane complex kernels upstream added after the ported commit (`4d219e1`) are not here.
+- The tuned eight-lane complex kernels upstream added after the ported commit (`4d219e1`) are not here; this port runs its own kernels at that width.
 - RISC-V and WebAssembly targets have not been tested.
 
 ## Verification
