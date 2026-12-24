@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 - `HwyMyPFFFT::pffastconv`, upstream's `PFFASTCONV` fast convolution, built over that library and tested with upstream's own tests.
 - CI runs the tests on RISC-V vectors (cross build under QEMU, 128, 256 and 512 bits) and on WebAssembly SIMD128 (Emscripten, Node).
 - The benchmark also times sizes with factors of 3 and 5, reported apart in `mixed.csv`.
+- CI builds and tests on Windows (MSVC) and macOS (Apple Silicon); the benchmark now compiles with MSVC.
 
 ### Changed
 
