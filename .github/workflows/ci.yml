@@ -145,6 +145,85 @@ jobs:
       - name: Run CTest
         run: ctest --test-dir build-gcc --output-on-failure
 
+  riscv64:
+    name: RISC-V vectors (cross build, QEMU)
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build clang \
+            g++-riscv64-linux-gnu qemu-user
+
+      - name: Configure
+        run: |
+          cmake -S . -B build-rv -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/riscv64-linux-gnu.cmake \
+            -DHWYMYPFFFT_BUILD_BENCHMARKS=OFF
+
+      - name: Build
+        run: cmake --build build-rv -j
+
+      - name: Run CTest (128-bit vectors)
+        run: ctest --test-dir build-rv --output-on-failure -j 4
+
+      # The same binaries must work at any vector length. The two longest tests
+      # are left out here.
+      - name: Run CTest (256 and 512-bit vectors)
+        run: |
+          for vlen in 256 512; do
+            cmake -S . -B build-rv -DHWYMYPFFFT_QEMU_VLEN=$vlen
+            ctest --test-dir build-rv --output-on-failure -j 4 \
+              -E 'hwymypffft_(threads|upstream_fastconv)$'
+          done
+
+  wasm:
+    name: WebAssembly SIMD128 (Emscripten, Node)
+    runs-on: ubuntu-26.04
+    env:
+      EMSDK_VERSION: 7.0.5
+      # Exceptions for the tests that make an allocation fail, threads for the
+      # tests that share a plan.
+      WASM_FLAGS: -msimd128 -fexceptions -pthread
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+      - name: Configure
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DHWYMYPFFFT_BUILD_BENCHMARKS=OFF \
+            -DCMAKE_C_FLAGS="$WASM_FLAGS" -DCMAKE_CXX_FLAGS="$WASM_FLAGS" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fexceptions -pthread -sPTHREAD_POOL_SIZE=8 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1"
+
+      - name: Build
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake --build build-wasm -j
+
+      - name: Run CTest
+        run: ctest --test-dir build-wasm --output-on-failure
+
+      # A mismatched Emscripten can link an empty program, which exits 0.
+      - name: Check that the tests really ran
+        run: |
+          ctest --test-dir build-wasm --verbose \
+            -R '^hwymypffft_(parity|contract_rt)$' | tee ran.log
+          grep -q "parity, Parseval" ran.log
+          grep -q "All contract, RT zero-allocation" ran.log
+
   release-static:
     name: Release Static (HWY_COMPILE_ONLY_STATIC)
     runs-on: ubuntu-latest

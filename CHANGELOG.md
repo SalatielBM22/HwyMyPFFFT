@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 - Zero-phase filtering: `Plan::zconvert_zero_phase` and `Plan::zconvolve_zero_phase`.
 - `HwyMyPFFFT::pffft`, the `pffft.h`, `pffft_double.h` and `pffft.hpp` API over this library, tested with upstream's own tests.
 - `HwyMyPFFFT::pffastconv`, upstream's `PFFASTCONV` fast convolution, built over that library and tested with upstream's own tests.
+- CI runs the tests on RISC-V vectors (cross build under QEMU, 128, 256 and 512 bits) and on WebAssembly SIMD128 (Emscripten, Node).
 
 ### Changed
 
