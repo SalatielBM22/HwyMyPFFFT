@@ -85,32 +85,38 @@ HWY_NOINLINE void RadF3(D d,
   if (ido == 1u) return;
 
   const bool even = ((ido & 1u) == 0u);
+  const std::size_t lanes = hn::Lanes(d);
+  const std::size_t leg_in = l1 * ido * lanes, leg_out = ido * lanes;
   for (std::size_t k = 0; k < l1; ++k) {
+    // Row bases plus element offsets: x86 scales an index by sizeof(T), not by a vector.
+    const T* HWY_RESTRICT in = cc + k * ido * lanes;
+    T* HWY_RESTRICT out = ch + 3u * k * ido * lanes;
     for (std::size_t i = 2u; i < ido; i += 2u) {
       const std::size_t ic = ido - i;
-      auto dr2 = VLoad(d, cc, i - 1u + (k + l1) * ido);
-      auto di2 = VLoad(d, cc, i + (k + l1) * ido);
+      const std::size_t x = i * lanes, xc = ic * lanes;
+      auto dr2 = hn::LoadU(d, in + leg_in + x - lanes);
+      auto di2 = hn::LoadU(d, in + leg_in + x);
       ComplexMulConj(d, dr2, di2, hn::Set(d, wa1[i - 2u]), hn::Set(d, wa1[i - 1u]), dr2, di2);
 
-      auto dr3 = VLoad(d, cc, i - 1u + (k + 2u * l1) * ido);
-      auto di3 = VLoad(d, cc, i + (k + 2u * l1) * ido);
+      auto dr3 = hn::LoadU(d, in + 2u * leg_in + x - lanes);
+      auto di3 = hn::LoadU(d, in + 2u * leg_in + x);
       ComplexMulConj(d, dr3, di3, hn::Set(d, wa2[i - 2u]), hn::Set(d, wa2[i - 1u]), dr3, di3);
 
-      const auto c0r = VLoad(d, cc, i - 1u + k * ido);
-      const auto c0i = VLoad(d, cc, i + k * ido);
+      const auto c0r = hn::LoadU(d, in + x - lanes);
+      const auto c0i = hn::LoadU(d, in + x);
       const auto cr2 = hn::Add(dr2, dr3);
       const auto ci2 = hn::Add(di2, di3);
-      VStore(hn::Add(c0r, cr2), d, ch, i - 1u + 3u * k * ido);
-      VStore(hn::Add(c0i, ci2), d, ch, i + 3u * k * ido);
+      hn::StoreU(hn::Add(c0r, cr2), d, out + x - lanes);
+      hn::StoreU(hn::Add(c0i, ci2), d, out + x);
 
       const auto tr2 = hn::MulAdd(vtaur, cr2, c0r);
       const auto ti2 = hn::MulAdd(vtaur, ci2, c0i);
       const auto tr3 = hn::Mul(vtaui, hn::Sub(di2, di3));
       const auto ti3 = hn::Mul(vtaui, hn::Sub(dr3, dr2));
-      VStore(hn::Add(tr2, tr3), d, ch, i - 1u + (3u * k + 2u) * ido);
-      VStore(hn::Sub(tr2, tr3), d, ch, ic - 1u + (3u * k + 1u) * ido);
-      VStore(hn::Add(ti2, ti3), d, ch, i + (3u * k + 2u) * ido);
-      VStore(hn::Sub(ti3, ti2), d, ch, ic + (3u * k + 1u) * ido);
+      hn::StoreU(hn::Add(tr2, tr3), d, out + 2u * leg_out + x - lanes);
+      hn::StoreU(hn::Sub(tr2, tr3), d, out + leg_out + xc - lanes);
+      hn::StoreU(hn::Add(ti2, ti3), d, out + 2u * leg_out + x);
+      hn::StoreU(hn::Sub(ti3, ti2), d, out + leg_out + xc);
     }
     if (even) {
       const auto x0 = VLoad(d, cc, ido - 1u + k * ido);
@@ -124,30 +130,32 @@ HWY_NOINLINE void RadF3(D d,
   }
 }
 
-// The twiddled radix-4 butterfly of element i (even) of a row: pc = k + i - 1.
+// The twiddled radix-4 butterfly of element i (even) of row k. `at` is the
+// offset of vector k + i - 1 and `stride` that of l1ido vectors, both in scalars.
 // Outputs are the (re, im) pairs of output blocks 0..3.
 template <class D, typename T = hn::TFromD<D>, class V = hn::VFromD<D>>
 HWY_INLINE void RadF4Butterfly(D d,
                                const T* HWY_RESTRICT cc,
-                               std::size_t pc,
-                               std::size_t l1ido,
+                               std::size_t at,
+                               std::size_t stride,
                                V wr1, V wi1, V wr2, V wi2, V wr3, V wi3,
                                V& o0r, V& o0i, V& o1r, V& o1i,
                                V& o2r, V& o2i, V& o3r, V& o3i) noexcept {
-  auto cr2 = VLoad(d, cc, pc + l1ido);
-  auto ci2 = VLoad(d, cc, pc + l1ido + 1u);
+  const std::size_t lanes = hn::Lanes(d);
+  auto cr2 = hn::LoadU(d, cc + at + stride);
+  auto ci2 = hn::LoadU(d, cc + at + stride + lanes);
   ComplexMulConj(d, cr2, ci2, wr1, wi1, cr2, ci2);
 
-  auto cr3 = VLoad(d, cc, pc + 2u * l1ido);
-  auto ci3 = VLoad(d, cc, pc + 2u * l1ido + 1u);
+  auto cr3 = hn::LoadU(d, cc + at + 2u * stride);
+  auto ci3 = hn::LoadU(d, cc + at + 2u * stride + lanes);
   ComplexMulConj(d, cr3, ci3, wr2, wi2, cr3, ci3);
 
-  auto cr4 = VLoad(d, cc, pc + 3u * l1ido);
-  auto ci4 = VLoad(d, cc, pc + 3u * l1ido + 1u);
+  auto cr4 = hn::LoadU(d, cc + at + 3u * stride);
+  auto ci4 = hn::LoadU(d, cc + at + 3u * stride + lanes);
   ComplexMulConj(d, cr4, ci4, wr3, wi3, cr4, ci4);
 
-  const auto p0 = VLoad(d, cc, pc);
-  const auto p1 = VLoad(d, cc, pc + 1u);
+  const auto p0 = hn::LoadU(d, cc + at);
+  const auto p1 = hn::LoadU(d, cc + at + lanes);
 
   const auto tr1 = hn::Add(cr2, cr4);
   const auto tr4 = hn::Sub(cr4, cr2);
@@ -196,23 +204,27 @@ HWY_NOINLINE void RadF4(D d,
   if (ido < 2u) return;
 
   if (ido != 2u) {
+    const std::size_t lanes = hn::Lanes(d);
     for (std::size_t k = 0; k < l1ido; k += ido) {
+      const T* HWY_RESTRICT in = cc + k * lanes;
+      T* HWY_RESTRICT out = ch + 4u * k * lanes;
       for (std::size_t i = 2u; i < ido; i += 2u) {
         const std::size_t ic = ido - i;
+        const std::size_t x = i * lanes, xc = ic * lanes;
         hn::VFromD<D> o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i;
-        RadF4Butterfly(d, cc, k + i - 1u, l1ido,
+        RadF4Butterfly(d, in, x - lanes, l1ido * lanes,
                        hn::Set(d, wa1[i - 2u]), hn::Set(d, wa1[i - 1u]),
                        hn::Set(d, wa2[i - 2u]), hn::Set(d, wa2[i - 1u]),
                        hn::Set(d, wa3[i - 2u]), hn::Set(d, wa3[i - 1u]),
                        o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i);
-        VStore(o0r, d, ch, i - 1u + 4u * k);
-        VStore(o3r, d, ch, ic - 1u + 4u * k + 3u * ido);
-        VStore(o2r, d, ch, i - 1u + 4u * k + 2u * ido);
-        VStore(o1r, d, ch, ic - 1u + 4u * k + ido);
-        VStore(o0i, d, ch, i + 4u * k);
-        VStore(o3i, d, ch, ic + 4u * k + 3u * ido);
-        VStore(o2i, d, ch, i + 4u * k + 2u * ido);
-        VStore(o1i, d, ch, ic + 4u * k + ido);
+        hn::StoreU(o0r, d, out + x - lanes);
+        hn::StoreU(o3r, d, out + xc - lanes + 3u * ido * lanes);
+        hn::StoreU(o2r, d, out + x - lanes + 2u * ido * lanes);
+        hn::StoreU(o1r, d, out + xc - lanes + ido * lanes);
+        hn::StoreU(o0i, d, out + x);
+        hn::StoreU(o3i, d, out + xc + 3u * ido * lanes);
+        hn::StoreU(o2i, d, out + x + 2u * ido * lanes);
+        hn::StoreU(o1i, d, out + xc + ido * lanes);
       }
     }
     if ((ido & 1u) == 1u) return;
@@ -247,6 +259,7 @@ HWY_NOINLINE void RadF4Lines(D d,
                              const T* HWY_RESTRICT wa1,
                              const T* HWY_RESTRICT wa2,
                              const T* HWY_RESTRICT wa3) noexcept {
+  const std::size_t lanes = hn::Lanes(d);
   if ((ido % 4u) != 0u || hn::Lanes(d) * sizeof(T) != 16u) {
     RadF4(d, ido, l1, cc, ch, wa1, wa2, wa3);
     return;
@@ -282,12 +295,12 @@ HWY_NOINLINE void RadF4Lines(D d,
       StepTwiddle<0>(d, wa1 + i - 2u, wr1, wi1);
       StepTwiddle<0>(d, wa2 + i - 2u, wr2, wi2);
       StepTwiddle<0>(d, wa3 + i - 2u, wr3, wi3);
-      RadF4Butterfly(d, cc, k + i - 1u, l1ido, wr1, wi1, wr2, wi2, wr3, wi3,
+      RadF4Butterfly(d, cc, (k + i - 1u) * lanes, l1ido * lanes, wr1, wi1, wr2, wi2, wr3, wi3,
                      p0r, p0i, p1r, p1i, p2r, p2i, p3r, p3i);
       StepTwiddle<1>(d, wa1 + i - 2u, wr1, wi1);
       StepTwiddle<1>(d, wa2 + i - 2u, wr2, wi2);
       StepTwiddle<1>(d, wa3 + i - 2u, wr3, wi3);
-      RadF4Butterfly(d, cc, k + i + 1u, l1ido, wr1, wi1, wr2, wi2, wr3, wi3,
+      RadF4Butterfly(d, cc, (k + i + 1u) * lanes, l1ido * lanes, wr1, wi1, wr2, wi2, wr3, wi3,
                      q0r, q0i, q1r, q1i, q2r, q2i, q3r, q3i);
       // four whole lines, each written in one go
       VStore(x0, d, ch, s0 + i - 2u);
@@ -317,7 +330,7 @@ HWY_NOINLINE void RadF4Lines(D d,
     StepTwiddle<0>(d, wa1 + ido - 4u, wr1, wi1);
     StepTwiddle<0>(d, wa2 + ido - 4u, wr2, wi2);
     StepTwiddle<0>(d, wa3 + ido - 4u, wr3, wi3);
-    RadF4Butterfly(d, cc, k + ido - 3u, l1ido, wr1, wi1, wr2, wi2, wr3, wi3,
+    RadF4Butterfly(d, cc, (k + ido - 3u) * lanes, l1ido * lanes, wr1, wi1, wr2, wi2, wr3, wi3,
                    p0r, p0i, p1r, p1i, p2r, p2i, p3r, p3i);
     const auto a = VLoad(d, cc, ido - 1u + k + l1ido);
     const auto b = VLoad(d, cc, ido - 1u + k + 3u * l1ido);
@@ -389,21 +402,31 @@ HWY_NOINLINE void RadF5(D d,
 
   const bool even = ((ido & 1u) == 0u);
   const std::size_t idp2 = ido + 2u;
+  const std::size_t lanes = hn::Lanes(d);
+  const std::size_t leg_in = l1 * ido * lanes, leg_out = ido * lanes;
   for (std::size_t k = 1u; k <= l1; ++k) {
+    // Row bases plus element offsets: x86 scales an index by sizeof(T), not by a vector.
+    const T* HWY_RESTRICT in = cc + (k - 1u) * ido * lanes;
+    T* HWY_RESTRICT out = ch + (k - 1u) * 5u * ido * lanes;
     for (std::size_t i = 3u; i <= ido; i += 2u) {
       const std::size_t ic = idp2 - i;
+      const std::size_t x = i * lanes, xc = ic * lanes;
       hn::VFromD<D> dr2, di2, dr3, di3, dr4, di4, dr5, di5;
       ComplexMulConj(d, hn::Set(d, wa1[i - 3u]), hn::Set(d, wa1[i - 2u]),
-                     VLoad(d, cc, cc_idx(i - 1u, k, 2u)), VLoad(d, cc, cc_idx(i, k, 2u)),
+                     hn::LoadU(d, in + leg_in + x - 2u * lanes),
+                     hn::LoadU(d, in + leg_in + x - lanes),
                      dr2, di2);
       ComplexMulConj(d, hn::Set(d, wa2[i - 3u]), hn::Set(d, wa2[i - 2u]),
-                     VLoad(d, cc, cc_idx(i - 1u, k, 3u)), VLoad(d, cc, cc_idx(i, k, 3u)),
+                     hn::LoadU(d, in + 2u * leg_in + x - 2u * lanes),
+                     hn::LoadU(d, in + 2u * leg_in + x - lanes),
                      dr3, di3);
       ComplexMulConj(d, hn::Set(d, wa3[i - 3u]), hn::Set(d, wa3[i - 2u]),
-                     VLoad(d, cc, cc_idx(i - 1u, k, 4u)), VLoad(d, cc, cc_idx(i, k, 4u)),
+                     hn::LoadU(d, in + 3u * leg_in + x - 2u * lanes),
+                     hn::LoadU(d, in + 3u * leg_in + x - lanes),
                      dr4, di4);
       ComplexMulConj(d, hn::Set(d, wa4[i - 3u]), hn::Set(d, wa4[i - 2u]),
-                     VLoad(d, cc, cc_idx(i - 1u, k, 5u)), VLoad(d, cc, cc_idx(i, k, 5u)),
+                     hn::LoadU(d, in + 4u * leg_in + x - 2u * lanes),
+                     hn::LoadU(d, in + 4u * leg_in + x - lanes),
                      dr5, di5);
 
       const auto cr2 = hn::Add(dr2, dr5);
@@ -415,10 +438,10 @@ HWY_NOINLINE void RadF5(D d,
       const auto cr4 = hn::Sub(di3, di4);
       const auto ci3 = hn::Add(di3, di4);
 
-      const auto c1r = VLoad(d, cc, cc_idx(i - 1u, k, 1u));
-      const auto c1i = VLoad(d, cc, cc_idx(i, k, 1u));
-      VStore(hn::Add(c1r, hn::Add(cr2, cr3)), d, ch, ch_idx(i - 1u, 1u, k));
-      VStore(hn::Sub(c1i, hn::Add(ci2, ci3)), d, ch, ch_idx(i, 1u, k));
+      const auto c1r = hn::LoadU(d, in + x - 2u * lanes);
+      const auto c1i = hn::LoadU(d, in + x - lanes);
+      hn::StoreU(hn::Add(c1r, hn::Add(cr2, cr3)), d, out + x - 2u * lanes);
+      hn::StoreU(hn::Sub(c1i, hn::Add(ci2, ci3)), d, out + x - lanes);
 
       const auto tr2 = hn::Add(c1r, hn::MulAdd(vtr11, cr2, hn::Mul(vtr12, cr3)));
       const auto ti2 = hn::Sub(c1i, hn::MulAdd(vtr11, ci2, hn::Mul(vtr12, ci3)));
@@ -429,14 +452,14 @@ HWY_NOINLINE void RadF5(D d,
       const auto tr4 = hn::NegMulAdd(vti11, cr4, hn::Mul(vti12, cr5));
       const auto ti4 = hn::NegMulAdd(vti11, ci4, hn::Mul(vti12, ci5));
 
-      VStore(hn::Sub(tr2, tr5), d, ch, ch_idx(i - 1u, 3u, k));
-      VStore(hn::Add(tr2, tr5), d, ch, ch_idx(ic - 1u, 2u, k));
-      VStore(hn::Add(ti2, ti5), d, ch, ch_idx(i, 3u, k));
-      VStore(hn::Sub(ti5, ti2), d, ch, ch_idx(ic, 2u, k));
-      VStore(hn::Sub(tr3, tr4), d, ch, ch_idx(i - 1u, 5u, k));
-      VStore(hn::Add(tr3, tr4), d, ch, ch_idx(ic - 1u, 4u, k));
-      VStore(hn::Add(ti3, ti4), d, ch, ch_idx(i, 5u, k));
-      VStore(hn::Sub(ti4, ti3), d, ch, ch_idx(ic, 4u, k));
+      hn::StoreU(hn::Sub(tr2, tr5), d, out + 2u * leg_out + x - 2u * lanes);
+      hn::StoreU(hn::Add(tr2, tr5), d, out + leg_out + xc - 2u * lanes);
+      hn::StoreU(hn::Add(ti2, ti5), d, out + 2u * leg_out + x - lanes);
+      hn::StoreU(hn::Sub(ti5, ti2), d, out + leg_out + xc - lanes);
+      hn::StoreU(hn::Sub(tr3, tr4), d, out + 4u * leg_out + x - 2u * lanes);
+      hn::StoreU(hn::Add(tr3, tr4), d, out + 3u * leg_out + xc - 2u * lanes);
+      hn::StoreU(hn::Add(ti3, ti4), d, out + 4u * leg_out + x - lanes);
+      hn::StoreU(hn::Sub(ti4, ti3), d, out + 3u * leg_out + xc - lanes);
     }
     if (even) {
       const auto x0 = VLoad(d, cc, cc_idx(ido, k, 1u));
