@@ -20,13 +20,13 @@ It also fails on `-ffast-math`, `-Ofast` or `-funsafe-math-optimizations` in pro
 - Counts depend on compiler version and flags. CI pins the runner image (`ubuntu-26.04`); other toolchains may report different numbers.
 - Raising an entry requires a reason and a measurement in the pull request.
 
-Current x86-64 AVX2 entries, taken from the CI toolchain (Clang 21.1.8). Clang 20 emits one instruction fewer in `RealFinalize` (69 instead of 70) and two fewer in `CplxFinalizeSplit`, and passes with a `NOTE`; Clang 18.1.3 exceeds the budget in ten kernels:
+Current x86-64 AVX2 entries, taken from the CI toolchain (Clang 21.1.8). Clang 20 emits two more in the 8-lane `float` `RealFinalize` (37 instead of 35) and fails that one entry; Clang 18.1.3 exceeds the budget in eleven kernels:
 
 | Kernels | Why |
 | :--- | :--- |
 | `Cplx/Real` `Finalize/Preprocess`, 8 lanes | 8 complex vectors are 16 live YMM registers before the twiddle multiply and DFT-8, which is the whole AVX2 register file |
-| `CplxFinalizeSplit`, 8 lanes | The body of `CplxFinalize`, inlined a second time for long transforms that run block by block; same 16 live registers, plus two stack operations for the cursor (74 on Clang 21.1.8, 72 on Clang 20) |
-| `PassCplx8` | 16 live inputs plus temporaries; folding the second broadcast constant did not reduce the count |
+| `CplxFinalizeSplit`, 8 lanes | The body of `CplxFinalize`, inlined a second time for long transforms that run block by block; same 16 live registers |
+| `PassCplx8` | 16 live inputs plus temporaries; folding the second broadcast constant did not reduce the count. The variant that also writes the interleaved output (`<1, true, ...>`, the last backward pass) has 6 in `float` and 10 in `double`: it replaces a sweep of its own, which made backward `double` 8 to 14% faster and left `float` unchanged (one x86-64 Xeon, AVX2) |
 
 Moving this traffic into the finalize tile (`tile_scratch`, reached through a pointer) would hide it from the audit without removing it. Do not count that as a fix.
 

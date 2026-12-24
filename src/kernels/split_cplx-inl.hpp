@@ -33,7 +33,8 @@ namespace hn = hwy::HWY_NAMESPACE;
 
 // Passes first..nf-1 over the block of `scalars` values at src, split `levels`
 // more times. They alternate between src and dst, so the result is in dst when
-// their number is odd and in src when it is even.
+// their number is odd and in src when it is even. With pairs, pass `first` (radix
+// 4, levels > 0) reads the block from there, interleaved, and not from src.
 template <int kFsign, class D, typename T = hn::TFromD<D>>
 HWY_NOINLINE void RunComplexBlock(D d,
                                   std::size_t first,
@@ -43,7 +44,8 @@ HWY_NOINLINE void RunComplexBlock(D d,
                                   T* src,
                                   T* dst,
                                   std::size_t scalars,
-                                  const T* twiddles) noexcept {
+                                  const T* twiddles,
+                                  const T* pairs = nullptr) noexcept {
   if (levels == 0u) {
     std::size_t l1 = 1;
     for (std::size_t k = first; k < nf; ++k) {
@@ -56,7 +58,13 @@ HWY_NOINLINE void RunComplexBlock(D d,
     return;
   }
   const std::size_t p = passes[first].ip;
-  RunComplexPass<kFsign>(d, passes[first], 1u, src, dst, twiddles);
+  if (pairs != nullptr) {
+    const std::size_t idot = 2u * passes[first].ido;
+    const T* wa = twiddles + passes[first].wa_offset;
+    PassCplx4<kFsign, true>(d, idot, 1u, pairs, dst, wa, wa + idot, wa + 2u * idot);
+  } else {
+    RunComplexPass<kFsign>(d, passes[first], 1u, src, dst, twiddles);
+  }
   const std::size_t block = scalars / p;
   for (std::size_t b = 0; b < p; ++b) {
     RunComplexBlock<kFsign>(d, first + 1u, levels - 1u, nf, passes, dst + b * block,
@@ -72,8 +80,9 @@ HWY_INLINE void RunComplexSplit(D d,
                                 T* src,
                                 T* dst,
                                 std::size_t scalars,
-                                const T* twiddles) noexcept {
-  RunComplexBlock<kFsign>(d, 0u, levels, nf, passes, src, dst, scalars, twiddles);
+                                const T* twiddles,
+                                const T* pairs = nullptr) noexcept {
+  RunComplexBlock<kFsign>(d, 0u, levels, nf, passes, src, dst, scalars, twiddles, pairs);
 }
 
 // Where the elements of a split transform lie, in their order. Element

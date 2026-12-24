@@ -9,7 +9,8 @@ A direct port of [`marton78/pffft`](https://github.com/marton78/pffft) at commit
 | `include/hwymypffft/{plan,spectrum,error,hwymypffft}.hpp`, `c_api.h` | Public C++20 API and C wrapper | `include/pffft/` |
 | `src/plan_setup.hpp` | Factorization, twiddle tables, pass geometry | `src/pffft_common.c` |
 | `src/kernels/simd_ops-inl.hpp` | Complex arithmetic, loads and stores, transposes | `src/simd/` |
-| `src/kernels/radices_cplx-inl.hpp` | Complex passes: radix 2, 3, 4, 5, 6, 8 | `passf*` / `passb*` |
+| `src/kernels/radices_cplx-inl.hpp` | Complex passes: radix 2, 3, 5, 6, 8, and the loop over passes | `passf*` / `passb*` |
+| `src/kernels/radices_cplx4-inl.hpp` | Complex radix 4, which can read or write interleaved data | `passf4` / `passb4`, `split_top4_il_ps` |
 | `src/kernels/split_cplx-inl.hpp` | Long complex transforms, block by block | `cfft_split_ps` |
 | `src/kernels/split_real-inl.hpp` | Long real transforms, block by block | `rfft_split_ps` |
 | `src/kernels/radices_real*-inl.hpp` | Real passes, forward and backward | `radf*` / `radb*` |
@@ -43,6 +44,10 @@ Complex blocks are decimated in frequency both ways, so their results are interl
 
 The bounds are measurements on one x86-64 server and one ARM64 phone, described in pull requests 15 and 17: splitting gained from 1 MiB to 16 MiB, gained nothing where the array and its scratch already fit L2, and lost 5% to 18% in complex `double` at 64 MiB. The real split needs a sweep of its own, and on the phone it lost up to 24% at 0.75 to 1 MiB, hence the later start there.
 
+## The ends of a complex transform
+
+The kernels work on separate real and imaginary vectors and the caller's array is interleaved. A radix-4 first pass of a forward transform reads it as it is, and a radix-4 or radix-8 last pass of a backward transform writes it, so neither needs a sweep of its own; other factorizations, and a backward transform that runs block by block, keep the sweep. The 8-lane `float` finalize loads each pair of rows into one vector, half from each, which takes fewer shuffles than loading whole rows. Storing halves on the way back was measured and is slower. The results are bit for bit what the separate sweeps gave.
+
 ## Vector-length rules
 
 - `InterleaveLower` and `InterleaveUpper` work inside each 128-bit block, not across the whole vector. AoS↔SoA uses `LoadInterleaved2` / `StoreInterleaved2`; transposes add explicit block permutations.
@@ -73,6 +78,7 @@ Creating, moving or destroying a plan needs exclusive access; everything else ma
 Measured against upstream on hosted runners ([results](benchmarks/README.md), [five-CPU snapshot](benchmarks/snapshots/2026-12-23/README.md)):
 
 - Large real transforms, most in `double`: the hosted results predate the block splitting of real transforms (pull request 17) and have not been re-measured since.
+- Complex `float` against the eight-lane kernels upstream added after the ported commit: on one AVX-512 Xeon, the newest upstream (`c136dfb`) was still up to 1.4× faster at 4096 to 65536 points.
 - Convolution at `N = 64`.
 - `float` on the SSE targets, and `double` where the Highway vector is narrower than upstream's.
 

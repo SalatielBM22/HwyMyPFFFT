@@ -223,24 +223,13 @@ HWY_INLINE void CplxFinalizeFrom(D d,
     for (std::size_t b = 0; b < dk; ++b) {
       const std::size_t base = 16u * b, eb = 14u * b;
       const std::size_t k = 8u * b;
-      const T* const p0 = source.Pair(k + 0u);
-      const T* const p1 = source.Pair(k + 1u);
-      const T* const p2 = source.Pair(k + 2u);
-      const T* const p3 = source.Pair(k + 3u);
-      const T* const p4 = source.Pair(k + 4u);
-      const T* const p5 = source.Pair(k + 5u);
-      const T* const p6 = source.Pair(k + 6u);
-      const T* const p7 = source.Pair(k + 7u);
-      auto r0 = VLoad(d, p0, 0), i0 = VLoad(d, p0, 1);
-      auto r1 = VLoad(d, p1, 0), i1 = VLoad(d, p1, 1);
-      auto r2 = VLoad(d, p2, 0), i2 = VLoad(d, p2, 1);
-      auto r3 = VLoad(d, p3, 0), i3 = VLoad(d, p3, 1);
-      auto r4 = VLoad(d, p4, 0), i4 = VLoad(d, p4, 1);
-      auto r5 = VLoad(d, p5, 0), i5 = VLoad(d, p5, 1);
-      auto r6 = VLoad(d, p6, 0), i6 = VLoad(d, p6, 1);
-      auto r7 = VLoad(d, p7, 0), i7 = VLoad(d, p7, 1);
-      Transpose8x8(d, r0, r1, r2, r3, r4, r5, r6, r7);
-      Transpose8x8(d, i0, i1, i2, i3, i4, i5, i6, i7);
+      // Pair() steps through a split transform, so the order matters.
+      const T* const row[8] = {source.Pair(k + 0u), source.Pair(k + 1u), source.Pair(k + 2u),
+                               source.Pair(k + 3u), source.Pair(k + 4u), source.Pair(k + 5u),
+                               source.Pair(k + 6u), source.Pair(k + 7u)};
+      hn::VFromD<D> r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7;
+      LoadTranspose8x8(d, row, 0u, r0, r1, r2, r3, r4, r5, r6, r7);
+      LoadTranspose8x8(d, row, w, i0, i1, i2, i3, i4, i5, i6, i7);
       ComplexMul(d, r1, i1, VLoad(d, e, eb + 0u),  VLoad(d, e, eb + 1u),  r1, i1);
       ComplexMul(d, r2, i2, VLoad(d, e, eb + 2u),  VLoad(d, e, eb + 3u),  r2, i2);
       ComplexMul(d, r3, i3, VLoad(d, e, eb + 4u),  VLoad(d, e, eb + 5u),  r3, i3);

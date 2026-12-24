@@ -1,17 +1,20 @@
 {
   "x86_64": {
     "hwymypffft::N_AVX2::": {
-      "RealFinalize<Simd<float,8>, float>": 70,
-      "CplxFinalize<Simd<float,8>, float>": 72,
-      "CplxFinalizeSplit<Simd<float,8>, float>": 74,
+      "RealFinalize<Simd<float,8>, float>": 35,
+      "CplxFinalize<Simd<float,8>, float>": 34,
+      "CplxFinalizeSplit<Simd<float,8>, float>": 34,
       "RealPreprocess<Simd<float,8>, float>": 72,
       "CplxPreprocess<Simd<float,8>, float>": 70,
-      "PassCplx8<-1, Simd<float,8>, float>": 2,
-      "PassCplx8<1, Simd<float,8>, float>": 2,
-      "PassCplx8<-1, Simd<float,4>, float>": 2,
-      "PassCplx8<1, Simd<float,4>, float>": 2,
-      "PassCplx8<-1, Simd<double,4>, double>": 2,
-      "PassCplx8<1, Simd<double,4>, double>": 2
+      "PassCplx8<-1, false, Simd<float,8>, float>": 2,
+      "PassCplx8<1, false, Simd<float,8>, float>": 2,
+      "PassCplx8<1, true, Simd<float,8>, float>": 6,
+      "PassCplx8<-1, false, Simd<float,4>, float>": 2,
+      "PassCplx8<1, false, Simd<float,4>, float>": 2,
+      "PassCplx8<1, true, Simd<float,4>, float>": 6,
+      "PassCplx8<-1, false, Simd<double,4>, double>": 2,
+      "PassCplx8<1, false, Simd<double,4>, double>": 2,
+      "PassCplx8<1, true, Simd<double,4>, double>": 10
     }
   }
 }

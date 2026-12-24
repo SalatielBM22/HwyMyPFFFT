@@ -156,7 +156,7 @@ Two things its header does not say, both true of upstream's build as well:
 ## What it does not do
 
 - None of upstream's `PFDSP`.
-- The tuned eight-lane complex kernels upstream added after the ported commit (`4d219e1`) are not here; this port runs its own kernels at that width.
+- Upstream's eight-lane complex kernels, added after the ported commit (`4d219e1`), are not ported as written. Two of their ideas are here, and on some `float` sizes the newest upstream is still faster ([known gaps](docs/ARCHITECTURE.md#known-performance-gaps)).
 - RISC-V and WebAssembly are tested for correct results only, under QEMU and Node; their speed has not been measured. WebAssembly needs `-msimd128`, or Highway falls back to emulated vectors.
 
 ## Verification

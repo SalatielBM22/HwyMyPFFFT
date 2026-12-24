@@ -5,7 +5,8 @@
 //
 // Core Google Highway SIMD primitives for HwyMyPFFFT:
 // - FMA complex arithmetic (matching pffft VCPLXMUL / VCPLXMULCONJ / SVMADD / SVMSUB)
-// - 128-bit-block-safe 2x2, 4x4, and 8x8 in-register transposes
+// - 128-bit-block-safe 2x2, 4x4, and 8x8 in-register transposes, and an 8x8
+//   transpose that loads half rows
 // - VLA-safe tiled transpose fallback for lanes >= 16 (AVX-512 f32, SVE/RVV)
 
 #if defined(HWYMYPFFFT_KERNELS_SIMD_OPS_INL_HPP_) == defined(HWY_TARGET_TOGGLE)
@@ -47,6 +48,29 @@ HWY_INLINE hn::VFromD<D> VLoad(D d, const T* ptr, std::size_t vec_idx) noexcept 
 template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
 HWY_INLINE void VStore(V v, D d, T* ptr, std::size_t vec_idx) noexcept {
   hn::StoreU(v, d, ptr + vec_idx * hn::Lanes(d));
+}
+
+// The (re, im) vectors i and i + 1 of a pass's input or output. With kPairs they
+// are 2 * Lanes(d) interleaved scalars, the caller's layout, at the same
+// address as the two split vectors.
+template <bool kPairs, class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void LoadCplx(D d, const T* ptr, std::size_t i, V& re, V& im) noexcept {
+  if constexpr (kPairs) {
+    hn::LoadInterleaved2(d, ptr + i * hn::Lanes(d), re, im);
+  } else {
+    re = VLoad(d, ptr, i);
+    im = VLoad(d, ptr, i + 1u);
+  }
+}
+
+template <bool kPairs, class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void StoreCplx(D d, V re, V im, T* ptr, std::size_t i) noexcept {
+  if constexpr (kPairs) {
+    hn::StoreInterleaved2(re, im, d, ptr + i * hn::Lanes(d));
+  } else {
+    VStore(re, d, ptr, i);
+    VStore(im, d, ptr, i + 1u);
+  }
 }
 
 // Radix-4 passes over arrays of at least this many bytes store whole cache
@@ -308,6 +332,55 @@ HWY_INLINE void TransposeByOctets(D, std::size_t w, Src src_row, Dst dst_row) no
       hn::StoreU(r6, dh, dst_row(cq + 6u) + jq); hn::StoreU(r7, dh, dst_row(cq + 7u) + jq);
     }
   }
+}
+
+// The 4x4 transpose inside each 128-bit block of float vectors.
+template <class D, class V = hn::VFromD<D>>
+HWY_INLINE void TransposeBlocks4x4([[maybe_unused]] D d,
+                                   [[maybe_unused]] V& r0,
+                                   [[maybe_unused]] V& r1,
+                                   [[maybe_unused]] V& r2,
+                                   [[maybe_unused]] V& r3) noexcept {
+#if HWY_TARGET != HWY_SCALAR  // no interleave ops there
+  const hn::Repartition<std::uint64_t, D> d64;
+  const auto t0 = hn::BitCast(d64, hn::InterleaveLower(d, r0, r1));
+  const auto t1 = hn::BitCast(d64, hn::InterleaveUpper(d, r0, r1));
+  const auto t2 = hn::BitCast(d64, hn::InterleaveLower(d, r2, r3));
+  const auto t3 = hn::BitCast(d64, hn::InterleaveUpper(d, r2, r3));
+  r0 = hn::BitCast(d, hn::InterleaveLower(d64, t0, t2));
+  r1 = hn::BitCast(d, hn::InterleaveUpper(d64, t0, t2));
+  r2 = hn::BitCast(d, hn::InterleaveLower(d64, t1, t3));
+  r3 = hn::BitCast(d, hn::InterleaveUpper(d64, t1, t3));
+#endif
+}
+
+// Loads the 8 rows of 8 elements at row[m] + at and transposes them: c_j lane m
+// is row[m][at + j]. Lanes(d) must be 8. For float, rows m and m + 4 meet in one
+// vector as they are loaded, which leaves 16 shuffles inside 128-bit blocks
+// where loading whole rows takes 24, half of them across blocks.
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void LoadTranspose8x8(D d, const T* const (&row)[8], std::size_t at,
+                                 V& c0, V& c1, V& c2, V& c3,
+                                 V& c4, V& c5, V& c6, V& c7) noexcept {
+#if HWY_TARGET != HWY_SCALAR  // no halves there
+  // Half<D> is 4 lanes only for a tag capped at 8.
+  if constexpr (sizeof(T) == 4 && hn::MaxLanes(D{}) == 8u) {
+    const hn::Half<D> dh;
+    const auto join = [&](std::size_t m, std::size_t j) {
+      return hn::Combine(d, hn::LoadU(dh, row[m + 4u] + at + j), hn::LoadU(dh, row[m] + at + j));
+    };
+    c0 = join(0u, 0u); c1 = join(1u, 0u); c2 = join(2u, 0u); c3 = join(3u, 0u);
+    TransposeBlocks4x4(d, c0, c1, c2, c3);
+    c4 = join(0u, 4u); c5 = join(1u, 4u); c6 = join(2u, 4u); c7 = join(3u, 4u);
+    TransposeBlocks4x4(d, c4, c5, c6, c7);
+    return;
+  }
+#endif
+  c0 = hn::LoadU(d, row[0] + at); c1 = hn::LoadU(d, row[1] + at);
+  c2 = hn::LoadU(d, row[2] + at); c3 = hn::LoadU(d, row[3] + at);
+  c4 = hn::LoadU(d, row[4] + at); c5 = hn::LoadU(d, row[5] + at);
+  c6 = hn::LoadU(d, row[6] + at); c7 = hn::LoadU(d, row[7] + at);
+  Transpose8x8(d, c0, c1, c2, c3, c4, c5, c6, c7);
 }
 
 }  // namespace HWY_NAMESPACE
