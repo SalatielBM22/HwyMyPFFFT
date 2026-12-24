@@ -26,7 +26,7 @@ Current x86-64 AVX2 entries, taken from the CI toolchain (Clang 21.1.8). Clang 2
 | :--- | :--- |
 | `Cplx/Real` `Finalize/Preprocess`, 8 lanes | 8 complex vectors are 16 live YMM registers before the twiddle multiply and DFT-8, which is the whole AVX2 register file |
 | `CplxFinalizeSplit`, 8 lanes | The body of `CplxFinalize`, inlined a second time for long transforms that run block by block; same 16 live registers, plus two stack operations for the cursor (74 on Clang 21.1.8, 72 on Clang 20) |
-| `PassCplx8` | 16 live inputs plus temporaries; folding the second broadcast constant did not reduce the count |
+| `PassCplx8` | 16 live inputs plus temporaries; folding the second broadcast constant did not reduce the count. The variant that also writes the interleaved output (`<1, true, ...>`, the last backward pass) has 6 in `float` and 10 in `double`: it replaces a sweep of its own, which made backward `double` 8 to 14% faster and left `float` unchanged (one x86-64 Xeon, AVX2) |
 
 Moving this traffic into the finalize tile (`tile_scratch`, reached through a pointer) would hide it from the audit without removing it. Do not count that as a fix.
 

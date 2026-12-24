@@ -50,6 +50,29 @@ HWY_INLINE void VStore(V v, D d, T* ptr, std::size_t vec_idx) noexcept {
   hn::StoreU(v, d, ptr + vec_idx * hn::Lanes(d));
 }
 
+// The (re, im) vectors i and i + 1 of a pass's input or output. With kPairs they
+// are 2 * Lanes(d) interleaved scalars, the caller's layout, at the same
+// address as the two split vectors.
+template <bool kPairs, class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void LoadCplx(D d, const T* ptr, std::size_t i, V& re, V& im) noexcept {
+  if constexpr (kPairs) {
+    hn::LoadInterleaved2(d, ptr + i * hn::Lanes(d), re, im);
+  } else {
+    re = VLoad(d, ptr, i);
+    im = VLoad(d, ptr, i + 1u);
+  }
+}
+
+template <bool kPairs, class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void StoreCplx(D d, V re, V im, T* ptr, std::size_t i) noexcept {
+  if constexpr (kPairs) {
+    hn::StoreInterleaved2(re, im, d, ptr + i * hn::Lanes(d));
+  } else {
+    VStore(re, d, ptr, i);
+    VStore(im, d, ptr, i + 1u);
+  }
+}
+
 // Radix-4 passes over arrays of at least this many bytes store whole cache
 // lines. The drivers enable it on AArch64 only, where it has been measured.
 constexpr std::size_t kWholeLineMinBytes = 32u * 1024u;

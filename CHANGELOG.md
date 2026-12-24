@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 
 ### Changed
 
+- Complex transforms take less time: the first radix-4 pass reads the interleaved input, the last backward pass writes the interleaved output, and the 8-lane `float` finalize loads its rows in halves. The results are bit for bit the same. On one x86-64 Xeon with AVX2: forward 9 to 25% faster, backward up to 16%, forward real `float` up to 10%.
 - Complex and real transforms whose array is over 512 KiB and at most 16 MiB (real ones on ARM64: over 2 MiB) run block by block, as upstream's split transforms do, in less time. The results are bit for bit those of this library's unsplit passes.
 - The default ARM64 build no longer includes the `SVE2_128`, `SVE2` and `SVE` targets (`HWYMYPFFFT_ENABLE_SVE` restores them).
 

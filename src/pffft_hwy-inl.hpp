@@ -201,8 +201,12 @@ HWY_INLINE Status TransformInternal(D d,
       RealFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
       ib = !ib;
     } else {
+      // The first pass reads the interleaved input itself where it can: its
+      // radix allows it and, in place, it does not write over the input.
+      // Otherwise a sweep splits the input into tmp first.
+      const bool from_pairs = FirstPassReadsPairs(nf, passes) && input != buff[!ib];
       T* tmp = buff[ib];
-      for (std::size_t k = 0; k < ncvec; ++k) {
+      for (std::size_t k = 0; !from_pairs && k < ncvec; ++k) {
         hn::VFromD<D> re;
         hn::VFromD<D> im;
         hn::LoadInterleaved2(d, input + 2u * k * w, re, im);
@@ -210,13 +214,15 @@ HWY_INLINE Status TransformInternal(D d,
         VStore(im, d, tmp, 2u * k + 1u);
       }
       if (split != 0) {
-        RunComplexSplit<-1>(d, levels, nf, passes, tmp, buff[!ib], total_scalars, pass_twiddles);
+        RunComplexSplit<-1>(d, levels, nf, passes, tmp, buff[!ib], total_scalars, pass_twiddles,
+                            from_pairs ? input : nullptr);
         ib ^= static_cast<int>(nf & 1u);
         CplxFinalizeSplit(d, ncvec,
                           PairsOfBlocks<T>{buff[ib], w, SplitOrder(levels, passes, ncvec)},
                          buff[!ib], e_twiddles, w_twiddles, tile_scratch);
       } else {
-        T* res = RunComplexPasses<-1>(d, nf, passes, tmp, buff[!ib], buff[ib], pass_twiddles);
+        T* res = RunComplexPasses<-1>(d, nf, passes, from_pairs ? input : tmp, buff[!ib], buff[ib],
+                                      pass_twiddles, from_pairs);
         ib = (res == buff[0]) ? 0 : 1;
         CplxFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
       }
@@ -267,9 +273,11 @@ HWY_INLINE Status TransformInternal(D d,
         }
         ib = res ^ 1;
       } else {
-        T* res = RunComplexPasses<+1>(d, nf, passes, buff[ib], buff[0], buff[1], pass_twiddles);
+        const bool to_pairs = LastPassWritesPairs(nf, passes);
+        T* res = RunComplexPasses<+1>(d, nf, passes, buff[ib], buff[0], buff[1], pass_twiddles,
+                                      false, to_pairs);
         ib = (res == buff[0]) ? 0 : 1;
-        for (std::size_t k = 0; k < ncvec; ++k) {
+        for (std::size_t k = 0; !to_pairs && k < ncvec; ++k) {
           const auto re = VLoad(d, buff[ib], 2u * k);
           const auto im = VLoad(d, buff[ib], 2u * k + 1u);
           hn::StoreInterleaved2(re, im, d, buff[ib] + 2u * k * w);
