@@ -5,37 +5,37 @@ Every ratio here is **upstream PFFFT's median time divided by this library's**: 
 ## Results
 
 <!-- BENCH_SYNC:START -->
-### CI arm64 · Neoverse-V3
+### CI arm64 · Neoverse-N2
 
-Commit `79c02bb`, 2026-12-23, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [51420594587](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51420594587).
+Commit `70a9c76`, 2026-12-24, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [51535837492](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51535837492).
 Files: [results.csv](ci/arm64/results.csv) · [manifest.json](ci/arm64/manifest.json) · [summary.md](ci/arm64/summary.md)
 
 Dispatch target `NEON_BF16`, geometric mean (lowest to highest) over all sizes:
 
 |  | float real | float complex | float convolution | double real | double complex |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| ratio | 0.92 (0.72–1.00) | 0.94 (0.74–1.05) | 0.99 (0.92–1.01) | 0.87 (0.75–0.90) | 0.95 (0.90–1.04) |
+| ratio | 0.97 (0.85–1.06) | 0.99 (0.85–1.08) | 0.94 (0.78–1.01) | 0.90 (0.87–0.94) | 0.92 (0.84–0.97) |
 
-A/A noise: median 0.11%, worst cell 3.5%.
+A/A noise: median 0.29%, worst cell 4.4%.
 
-![Throughput: CI arm64 · Neoverse-V3](ci/arm64/throughput.png)
+![Throughput: CI arm64 · Neoverse-N2](ci/arm64/throughput.png)
 
-![Speed relative to PFFFT: CI arm64 · Neoverse-V3](ci/arm64/speedup.png)
+![Speed relative to PFFFT: CI arm64 · Neoverse-N2](ci/arm64/speedup.png)
 
-![Every SIMD target: CI arm64 · Neoverse-V3](ci/arm64/targets.png)
+![Every SIMD target: CI arm64 · Neoverse-N2](ci/arm64/targets.png)
 
 ### CI x86-64 · AMD EPYC 9V74 80-Core Processor
 
-Commit `79c02bb`, 2026-12-23, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [51420594587](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51420594587).
+Commit `70a9c76`, 2026-12-24, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [51535837492](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/51535837492).
 Files: [results.csv](ci/x86-64/results.csv) · [manifest.json](ci/x86-64/manifest.json) · [summary.md](ci/x86-64/summary.md)
 
 Dispatch target `AVX3_ZEN4`, geometric mean (lowest to highest) over all sizes:
 
 |  | float real | float complex | float convolution | double real | double complex |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| ratio | **1.16** (0.83–1.35) | **1.15** (0.99–1.58) | 0.98 (0.48–1.18) | 0.96 (0.81–1.08) | 0.92 (0.70–1.10) |
+| ratio | **1.30** (1.07–1.62) | **1.14** (0.97–1.58) | **1.05** (0.48–1.41) | 0.95 (0.78–1.05) | 0.93 (0.75–1.14) |
 
-A/A noise: median 1.23%, worst cell 52.8%.
+A/A noise: median 1.06%, worst cell 15.6%.
 
 ![Throughput: CI x86-64 · AMD EPYC 9V74 80-Core Processor](ci/x86-64/throughput.png)
 
