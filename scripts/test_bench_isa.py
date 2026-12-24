@@ -62,8 +62,9 @@ if target == "EARLY":
     sys.exit(1)
 with open(a[a.index("--csv") + 1], "w") as out:
     out.write("dtype,kind,op,n,target,lanes,speedup,aa_drift_pct,ref_variant\\n")
-    out.write(f"f32,real,ordered_fwd,64,{target},4,1.0,0.1,SSE1\\n")
-sys.exit(target == "BAD")
+    for n in a[a.index("--sizes") + 1].split(","):
+        out.write(f"f32,real,ordered_fwd,{n},{target},4,1.0,0.1,SSE1\\n")
+sys.exit(target == "BAD" or "7" in a[a.index("--sizes") + 1].split(","))
 """
 
 
@@ -91,6 +92,35 @@ class FailingTargets(unittest.TestCase):
             summary = (out / "summary.md").read_text()
         self.assertEqual(timed, {"GOOD"})
         self.assertIn("**FAILED:** BAD, EARLY", summary)
+
+    def test_mixed_sizes_get_their_own_file_and_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            self.run_fake(Path(tmp), "--sizes", "64", "--mixed-sizes", "96,480")
+            timed = {}
+            for name in ("results.csv", "mixed.csv"):
+                with (out / name).open(newline="") as handle:
+                    timed[name] = {r["n"] for r in csv.DictReader(handle)}
+            summary = (out / "summary.md").read_text()
+        # results.csv feeds the README means, so the mixed sizes stay out of it.
+        self.assertEqual(timed, {"results.csv": {"64"}, "mixed.csv": {"96", "480"}})
+        main, _, mixed = summary.partition("## Mixed sizes")
+        self.assertNotIn("| 96 |", main)
+        self.assertIn("| 96 |", mixed)
+
+    def test_a_failing_mixed_size_fails_the_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.run_fake(Path(tmp), "--mixed-sizes", "7"), 1)
+            summary = (Path(tmp) / "out" / "summary.md").read_text()
+        self.assertIn("**FAILED:** GOOD, BAD, EARLY", summary)
+
+    def test_no_mixed_sizes_leaves_no_earlier_mixed_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.mkdir()
+            (out / "mixed.csv").write_text("dtype,target\nf32,GOOD\n")  # an earlier run
+            self.run_fake(Path(tmp), "--mixed-sizes", "")
+            self.assertFalse((out / "mixed.csv").exists())
 
     def test_a_default_build_without_targets_stops_before_timing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -127,12 +157,12 @@ class BenchBinary(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with contextlib.redirect_stdout(io.StringIO()):
                 status = bench_isa.main(["--bench-bin", BENCH_BIN, "--out-dir", tmp,
-                                         "--label", "x", "--sizes", "128", "--rounds", "3",
-                                         "--rt-samples", "10"])
+                                         "--label", "x", "--sizes", "128", "--mixed-sizes", "96",
+                                         "--rounds", "3", "--rt-samples", "10"])
             self.assertEqual(status, 0)
             made = sorted(p.name for p in Path(tmp).iterdir())
             meta = json.loads((Path(tmp) / "manifest.json").read_text())
-        self.assertLessEqual({"results.csv", "summary.md", "manifest.json"}, set(made))
+        self.assertLessEqual({"results.csv", "mixed.csv", "summary.md", "manifest.json"}, set(made))
         self.assertEqual((meta["label"], meta["sizes"], meta["rounds"]), ("x", [128], 3))
         self.assertEqual(meta["dispatch_target"], meta["targets"][0])
 

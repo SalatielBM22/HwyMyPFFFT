@@ -13,7 +13,7 @@ from unittest import mock
 import publish_bench
 from test_sync_bench_docs import FIELDS, MARKED, manifest, rows
 
-FILES = ("summary.md", "speedup.png", "throughput.png", "targets.png")
+FILES = ("mixed.csv", "summary.md", "speedup.png", "throughput.png", "targets.png")
 
 
 def git(cwd, *args) -> str:
@@ -150,6 +150,8 @@ class Publish(unittest.TestCase):
             status, text = self.publish(self.head)
         self.assertEqual(status, 0, text)
         self.assertIn("**1.25**", self.remote("show", "main:README.md"))
+        self.assertEqual(self.remote("show", "main:docs/benchmarks/ci/arm64/mixed.csv"),
+                         "mixed.csv")
 
     def test_it_does_not_wait_after_the_last_attempt(self):
         self.origin.rename(self.tmp / "gone.git")
