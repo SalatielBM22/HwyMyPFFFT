@@ -79,16 +79,17 @@ HWY_INLINE void RealFinalizeBlock(D d,
 
   if constexpr (hn::MaxLanes(D{}) >= 8u) {
   if (w == 8u) {
-    auto r0 = hn::LoadU(d, in0_ptr),  i0 = hn::LoadU(d, in1_ptr);
-    auto r1 = VLoad(d, in_rest, 0u),  i1 = VLoad(d, in_rest, 1u);
-    auto r2 = VLoad(d, in_rest, 2u),  i2 = VLoad(d, in_rest, 3u);
-    auto r3 = VLoad(d, in_rest, 4u),  i3 = VLoad(d, in_rest, 5u);
-    auto r4 = VLoad(d, in_rest, 6u),  i4 = VLoad(d, in_rest, 7u);
-    auto r5 = VLoad(d, in_rest, 8u),  i5 = VLoad(d, in_rest, 9u);
-    auto r6 = VLoad(d, in_rest, 10u), i6 = VLoad(d, in_rest, 11u);
-    auto r7 = VLoad(d, in_rest, 12u), i7 = VLoad(d, in_rest, 13u);
-    Transpose8x8(d, r0, r1, r2, r3, r4, r5, r6, r7);
-    Transpose8x8(d, i0, i1, i2, i3, i4, i5, i6, i7);
+    const T* const re_row[8] = {in0_ptr,
+                                in_rest + 0u * w,  in_rest + 2u * w, in_rest + 4u * w,
+                                in_rest + 6u * w,  in_rest + 8u * w, in_rest + 10u * w,
+                                in_rest + 12u * w};
+    const T* const im_row[8] = {in1_ptr,
+                                in_rest + 1u * w,  in_rest + 3u * w, in_rest + 5u * w,
+                                in_rest + 7u * w,  in_rest + 9u * w, in_rest + 11u * w,
+                                in_rest + 13u * w};
+    hn::VFromD<D> r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7;
+    LoadTranspose8x8(d, re_row, 0u, r0, r1, r2, r3, r4, r5, r6, r7);
+    LoadTranspose8x8(d, im_row, 0u, i0, i1, i2, i3, i4, i5, i6, i7);
     ComplexMul(d, r1, i1, VLoad(d, eb_ptr, 0u),  VLoad(d, eb_ptr, 1u),  r1, i1);
     ComplexMul(d, r2, i2, VLoad(d, eb_ptr, 2u),  VLoad(d, eb_ptr, 3u),  r2, i2);
     ComplexMul(d, r3, i3, VLoad(d, eb_ptr, 4u),  VLoad(d, eb_ptr, 5u),  r3, i3);
