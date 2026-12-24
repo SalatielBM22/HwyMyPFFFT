@@ -517,6 +517,48 @@ HWY_NOINLINE void PassCplx8(D d,
   }
 }
 
+// One pass over l1 groups of pass.ido rows. l1 is pass.l1 when the pass covers
+// the whole array and smaller when it covers one block of a split transform.
+template <int kFsign, class D, typename T = hn::TFromD<D>>
+HWY_INLINE void RunComplexPass(D d,
+                               const detail::PassGeom& pass,
+                               std::size_t l1,
+                               const T* HWY_RESTRICT in,
+                               T* HWY_RESTRICT out,
+                               const T* twiddles) noexcept {
+  const std::size_t idot = 2u * pass.ido;
+  const T* wa = twiddles + pass.wa_offset;
+
+  switch (pass.ip) {
+    case 8:
+      PassCplx8<kFsign>(d, l1, in, out);
+      break;
+    case 6:
+      PassCplx6<kFsign>(d, l1, in, out);
+      break;
+    case 5:
+      PassCplx5<kFsign>(d, idot, l1, in, out, wa, wa + idot, wa + 2u * idot, wa + 3u * idot);
+      break;
+    case 4:
+      if constexpr (HWY_ARCH_ARM_A64) {
+        if (4u * l1 * idot * hn::Lanes(d) * sizeof(T) >= kWholeLineMinBytes) {
+          PassCplx4Lines<kFsign>(d, idot, l1, in, out, wa, wa + idot, wa + 2u * idot);
+          break;
+        }
+      }
+      PassCplx4<kFsign>(d, idot, l1, in, out, wa, wa + idot, wa + 2u * idot);
+      break;
+    case 3:
+      PassCplx3<kFsign>(d, idot, l1, in, out, wa, wa + idot);
+      break;
+    case 2:
+      PassCplx2<kFsign>(d, idot, l1, in, out, wa);
+      break;
+    default:
+      break;
+  }
+}
+
 template <int kFsign, class D, typename T = hn::TFromD<D>>
 HWY_INLINE T* RunComplexPasses(D d,
                                std::size_t nf,
@@ -529,40 +571,7 @@ HWY_INLINE T* RunComplexPasses(D d,
   T* out = (in == work2) ? work1 : work2;
 
   for (std::size_t k = 0; k < nf; ++k) {
-    const std::size_t ip = passes[k].ip;
-    const std::size_t l1 = passes[k].l1;
-    const std::size_t idot = 2u * passes[k].ido;
-    const T* wa = twiddles + passes[k].wa_offset;
-
-    switch (ip) {
-      case 8:
-        PassCplx8<kFsign>(d, l1, in, out);
-        break;
-      case 6:
-        PassCplx6<kFsign>(d, l1, in, out);
-        break;
-      case 5:
-        PassCplx5<kFsign>(d, idot, l1, in, out, wa, wa + idot, wa + 2u * idot, wa + 3u * idot);
-        break;
-      case 4:
-        if constexpr (HWY_ARCH_ARM_A64) {
-          if (4u * l1 * idot * hn::Lanes(d) * sizeof(T) >= kWholeLineMinBytes) {
-            PassCplx4Lines<kFsign>(d, idot, l1, in, out, wa, wa + idot, wa + 2u * idot);
-            break;
-          }
-        }
-        PassCplx4<kFsign>(d, idot, l1, in, out, wa, wa + idot, wa + 2u * idot);
-        break;
-      case 3:
-        PassCplx3<kFsign>(d, idot, l1, in, out, wa, wa + idot);
-        break;
-      case 2:
-        PassCplx2<kFsign>(d, idot, l1, in, out, wa);
-        break;
-      default:
-        break;
-    }
-
+    RunComplexPass<kFsign>(d, passes[k], passes[k].l1, in, out, twiddles);
     if (out == work2) {
       out = work1;
       in = work2;

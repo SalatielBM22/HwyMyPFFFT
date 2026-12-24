@@ -267,6 +267,12 @@ if(HWYMYPFFFT_BUILD_TESTS)
   hwymypffft_apply_compile_options(hwymypffft_widths)
   add_test(NAME hwymypffft_widths COMMAND hwymypffft_widths)
 
+  add_executable(hwymypffft_split tests/test_split.cpp)
+  target_include_directories(hwymypffft_split PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(hwymypffft_split PRIVATE HwyMyPFFFT::hwymypffft PFFFT)
+  hwymypffft_apply_compile_options(hwymypffft_split)
+  add_test(NAME hwymypffft_split COMMAND hwymypffft_split)
+
   find_package(Threads REQUIRED)
   add_executable(hwymypffft_zero_phase
     tests/test_zero_phase.cpp

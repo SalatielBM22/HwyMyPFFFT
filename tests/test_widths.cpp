@@ -67,11 +67,11 @@ bool test_width_transform(D d, std::size_t n, hwymypffft::TransformKind kind) {
 
   hwymypffft::HWY_NAMESPACE::TransformInternal(
       d, in.data(), out.data(), scratch.get(), e_tw.get(), p_tw.get(), w_tw.get(),
-      n, ncvec, nf, passes, kind, hwymypffft::Direction::kForward, true);
+      n, ncvec, nf, passes, kind, hwymypffft::Direction::kForward, true, SIZE_MAX);
 
   hwymypffft::HWY_NAMESPACE::TransformInternal(
       d, out.data(), rt.data(), scratch.get(), e_tw.get(), p_tw.get(), w_tw.get(),
-      n, ncvec, nf, passes, kind, hwymypffft::Direction::kBackward, true);
+      n, ncvec, nf, passes, kind, hwymypffft::Direction::kBackward, true, SIZE_MAX);
 
   // Compare against upstream pffft_transform_ordered / pffftd_transform_ordered
   const pffft_transform_t pf_kind =

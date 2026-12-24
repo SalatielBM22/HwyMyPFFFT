@@ -306,5 +306,31 @@ inline void BuildPassPlan(std::size_t n_sub,
   }
 }
 
+// Complex transforms of arrays from over kSplitAboveBytes to kSplitUpToBytes
+// run block by block. Measured on an x86 server and an ARM64 phone, splitting
+// gains from 1 MiB to 16 MiB (up to 1.45x), loses at 64 MiB in double
+// (0.82x to 0.95x) and gains nothing where the array and the scratch fit L2.
+inline constexpr std::size_t kSplitAboveBytes = std::size_t{512} << 10;
+inline constexpr std::size_t kSplitUpToBytes = std::size_t{16} << 20;
+
+// The split_bytes of a plan whose complex array takes array_bytes.
+constexpr std::size_t SplitThreshold(std::size_t array_bytes) noexcept {
+  return array_bytes <= kSplitUpToBytes ? kSplitAboveBytes : static_cast<std::size_t>(-1);
+}
+
+// How many times a long complex transform is split into blocks: while a block
+// takes more than split_bytes and still has more than two passes ahead of it.
+inline std::size_t SplitLevels(std::size_t block_bytes,
+                               std::size_t nf,
+                               const PassGeom* passes,
+                               std::size_t split_bytes) noexcept {
+  std::size_t levels = 0;
+  while (levels + 2u < nf && block_bytes > split_bytes) {
+    block_bytes /= passes[levels].ip;
+    ++levels;
+  }
+  return levels;
+}
+
 }  // namespace detail
 }  // namespace hwymypffft
