@@ -6,10 +6,10 @@
 
 A C++20 port of [PFFFT](https://github.com/marton78/pffft) with the hand-written intrinsics replaced by [Google Highway](https://github.com/google/highway). One binary holds kernels for several SIMD targets and picks one at run time: SSE2 to AVX-512 on x86-64, NEON on ARM64.
 
-- Real and complex transforms, `float` and `double`, sizes 2^a·3^b·5^c from 32 up.
+- Real and complex transforms, `float` and `double`, sizes 2^a·3^b·5^c from 16 (complex) or 32 (real) up.
 - Convolution on the unordered (SIMD-internal) spectrum layout, as in PFFFT.
 - No heap allocation in transform calls, and no alignment required beyond that of the scalar type.
-- C++ API with a C wrapper. **It is not a drop-in replacement for `pffft.h`**: switching means changing code.
+- C++ API with a C wrapper, and [`pffft.h` itself](#replacing-pffft) for programs written for PFFFT.
 
 ## Speed against PFFFT
 
@@ -105,17 +105,31 @@ cmake --build build -j
 cmake --install build --prefix /opt/hwymypffft
 ```
 
-This installs the library, its headers, the license and the Highway it was built against. The CMake package can be moved; Highway's `libhwy.pc` records the `CMAKE_INSTALL_PREFIX` given at configure time, so set it there if you use pkg-config. A project then uses `find_package(HwyMyPFFFT CONFIG REQUIRED)`, links `HwyMyPFFFT::hwymypffft` and is configured with `-DCMAKE_PREFIX_PATH=/opt/hwymypffft`. [`tests/install_consumer`](tests/install_consumer) is a complete example.
+This installs the library, its headers, the license and the Highway it was built against. The CMake package can be moved; Highway's `libhwy.pc` records the `CMAKE_INSTALL_PREFIX` given at configure time, so set it there if you use pkg-config. A project then uses `find_package(HwyMyPFFFT CONFIG REQUIRED)`, links `HwyMyPFFFT::hwymypffft` (or `HwyMyPFFFT::pffft`) and is configured with `-DCMAKE_PREFIX_PATH=/opt/hwymypffft`. [`tests/install_consumer`](tests/install_consumer) is a complete example.
 
 ## Using it
 
-- **Sizes.** 32 to 2^26, prime factors 2, 3 and 5 only; a multiple of 32 for real transforms and of 16 for complex ones. `is_valid_transform_size(n, kind)` tells.
+- **Sizes.** Up to 2^26, prime factors 2, 3 and 5 only; real transforms take multiples of 32, complex ones multiples of 16. `is_valid_transform_size(n, kind)` tells.
 - **Buffers.** `N` scalars for real data, `2N` interleaved scalars for complex data.
 - **Scaling.** Transforms are unscaled: backward after forward multiplies by `N`.
 - **Ordered and unordered.** `transform_ordered` gives the usual bin order. `transform_unordered` skips the reordering and gives a layout that depends on the SIMD width; use it for convolution, and `reorder` to convert.
 - **Convolution.** `zconvolve_accumulate` does `out += scale * A * B` and `zconvolve_no_accu` does `out = scale * A * B`, on unordered spectra from the same plan.
+- **Zero-phase filters.** A linear-phase filter centred at t = 0 has a real spectrum: `zconvert_zero_phase` prepares it once and `zconvolve_zero_phase` applies it (real plans).
 - **Errors.** Every call returns a `Status`; nothing throws.
 - **Threads.** Threads may share a plan. Give each one its own `scratch` of `scratch_elements()` scalars. With `nullptr`, or a `scratch` that is also the input or output, the work area is on the stack up to 16 KiB; above that the plan's own buffer is used, and a second caller gets `Status::kPlanBusy`. Creating, moving or destroying a plan needs exclusive access to it.
+
+## Replacing PFFFT
+
+Link `HwyMyPFFFT::pffft` in place of PFFFT. `pffft/pffft.h`, `pffft/pffft_double.h` and `pffft/pffft.hpp` are upstream's headers, unchanged, and upstream's own tests of them run against this library. They install under `include/hwymypffft/compat/`, so a PFFFT in the same prefix keeps its own. Both use the same symbol names: link one or the other into a binary. The library is C++, so a CMake project written in C enables both (`LANGUAGES C CXX`).
+
+What differs:
+
+- Sizes above 2^26 are refused. `pffft_is_valid_size` returns 0 for them; `pffft_nearest_transform_size` returns 2^26 looking down and 0 looking up.
+- There is nothing to tune: `pffft_tuning_t` is accepted and its thresholds ignored. The one SIMD variant is the Highway target, which `pffft_simd_arch()` names.
+- `pffft_simd_size()` is 4, but the unordered layout follows the real vector width. Do not exchange unordered spectra with a PFFFT build; ordered ones are the same.
+- Results agree with upstream's to rounding, not bit for bit.
+- Buffers need no alignment.
+- With `work == NULL`, arrays above 16 KiB use the setup's own buffer, and the stack only while another thread holds it. Smaller ones take 16 to 18 KiB of stack whatever `N`, where upstream takes in proportion to `N`: on a thread with a small stack, pass `work`.
 
 ## Build options
 
@@ -124,13 +138,13 @@ This installs the library, its headers, the license and the Highway it was built
 | `HWYMYPFFFT_STATIC_DISPATCH` | `OFF` | One target, fixed by the compiler flags. For AVX2 use `-march=x86-64-v3 -maes -mpclmul`; without the last two Highway picks SSSE3. |
 | `HWYMYPFFFT_ENABLE_SVE` | `OFF` | Also allow `SVE2_128`, `SVE2` and `SVE` on ARM64; which get built depends on the compiler (Clang 21: only `SVE2_128`). Off because `SVE2_128` was slower than NEON where measured. GCC with SVE enabled in its flags keeps them regardless. |
 | `HWYMYPFFFT_BUILD_C_API` | `ON` | The C wrapper. |
+| `HWYMYPFFFT_BUILD_PFFFT_COMPAT` | `ON` | `HwyMyPFFFT::pffft`, the `pffft.h` API. |
 | `HWYMYPFFFT_INSTALL` | `ON` at top level | Install rules, for the library and Highway. `OFF` when another project includes this one. |
 | `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS` | `ON` | Both also download upstream PFFFT. |
 | `HWYMYPFFFT_ENABLE_SANITIZERS` | `OFF` | ASan + UBSan. |
 
 ## What it does not do
 
-- No `pffft.h` compatibility layer.
 - No splitting of large arrays into cache-sized blocks, which upstream does.
 - None of upstream's `PFFASTCONV` or `PFDSP`.
 - The eight-lane complex kernels upstream added after the ported commit (`4d219e1`) are not here.

@@ -12,8 +12,8 @@ extern "C" {
 /*
  * Thin C ABI over hwymypffft::Plan<T>.
  *
- * Sizes: N >= 32, N <= 2^26, prime factors 2, 3 and 5 only; N must be a
- * multiple of 32 for real transforms and of 16 for complex transforms.
+ * Sizes: N <= 2^26, prime factors 2, 3 and 5 only; N must be a multiple of 32
+ * for real transforms and of 16 for complex transforms.
  *
  * Buffers hold N scalars (real) or 2*N interleaved scalars (complex) and need
  * only the natural alignment of the scalar type. `scratch` has the same length.

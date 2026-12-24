@@ -76,7 +76,11 @@ bool test_error_contracts() {
   if (!check(hwymypffft::Plan<float>::try_create(0, hwymypffft::TransformKind::kReal, p) ==
                  hwymypffft::Status::kInvalidSize, "reject N=0") ||
       !check(hwymypffft::Plan<float>::try_create(16, hwymypffft::TransformKind::kComplex, p) ==
-                 hwymypffft::Status::kInvalidSize, "reject N=16 < 32") ||
+                 hwymypffft::Status::kOk, "accept N=16 for complex") ||
+      !check(hwymypffft::Plan<float>::try_create(8, hwymypffft::TransformKind::kComplex, p) ==
+                 hwymypffft::Status::kInvalidSize, "reject N=8") ||
+      !check(hwymypffft::Plan<float>::try_create(16, hwymypffft::TransformKind::kReal, p) ==
+                 hwymypffft::Status::kInvalidSize, "reject N=16 for real") ||
       !check(hwymypffft::Plan<float>::try_create(48, hwymypffft::TransformKind::kReal, p) ==
                  hwymypffft::Status::kInvalidSize, "reject N=48 for real") ||
       !check(hwymypffft::Plan<float>::try_create(48, hwymypffft::TransformKind::kComplex, p) ==
@@ -292,6 +296,12 @@ bool test_zero_heap_allocations() {
                                   plan_r.bind_spectrum(static_cast<const T*>(u1.data())),
                                   plan_r.bind_spectrum(uacc.data()), T{0.5}) ==
           hwymypffft::Status::kOk &&
+      plan_r.zconvert_zero_phase(plan_r.bind_spectrum(static_cast<const T*>(u1.data())),
+                                 plan_r.bind_spectrum(uacc.data()), T{1}) ==
+          hwymypffft::Status::kOk &&
+      plan_r.zconvolve_zero_phase(plan_r.bind_spectrum(static_cast<const T*>(u1.data())),
+                                  plan_r.bind_spectrum(static_cast<const T*>(uacc.data())),
+                                  plan_r.bind_spectrum(u1.data())) == hwymypffft::Status::kOk &&
       plan_c.transform_ordered(in.data(), out.data(), nullptr, hwymypffft::Direction::kForward) ==
           hwymypffft::Status::kOk &&
       plan_c.transform_unordered(in.data(), plan_c.bind_spectrum(u2.data()), nullptr,
@@ -330,37 +340,47 @@ bool test_c_api() {
 }
 #endif
 
+// Every compiled target gives the same spectrum, at the two smallest complex
+// sizes and at a common one.
 bool test_dynamic_dispatch_switching() {
   const std::int64_t all_targets = hwy::SupportedTargets();
   std::vector<std::int64_t> bits;
   for (std::int64_t t = all_targets; t != 0; t &= (t - 1)) {
     bits.push_back(t & -t);
   }
-  std::vector<float> inp(256);
-  for (std::size_t i = 0; i < inp.size(); ++i) inp[i] = std::sin(0.13f * static_cast<float>(i));
-
-  std::vector<float> ref_out(256);
   bool have_ref = false;
-  for (std::int64_t target_bit : bits) {
-    hwy::DisableTargets(all_targets & ~target_bit);
-    hwymypffft::Plan<float> plan;
-    if (!check(hwymypffft::Plan<float>::try_create(128, hwymypffft::TransformKind::kComplex, plan) ==
-                   hwymypffft::Status::kOk, "plan under forced target")) {
-      hwy::DisableTargets(0);
-      return false;
-    }
-    std::vector<float> out(256);
-    (void)plan.transform_ordered(inp.data(), out.data(), nullptr, hwymypffft::Direction::kForward);
-    std::printf("  Dispatch target tested: %s (lanes=%zu)\n",
-                plan.active_target_name(), plan.simd_lanes());
-    if (!have_ref) {
-      ref_out = out;
-      have_ref = true;
-    } else {
-      for (std::size_t i = 0; i < out.size(); ++i) {
-        if (std::abs(out[i] - ref_out[i]) > 1e-4f) {
-          hwy::DisableTargets(0);
-          return check(false, "cross-target dispatch parity mismatch");
+  for (const std::size_t n : {std::size_t{16}, std::size_t{48}, std::size_t{128}}) {
+    std::vector<float> inp(2u * n);
+    for (std::size_t i = 0; i < inp.size(); ++i) inp[i] = std::sin(0.13f * static_cast<float>(i));
+
+    std::vector<float> ref_out(2u * n);
+    have_ref = false;
+    for (std::int64_t target_bit : bits) {
+      hwy::DisableTargets(all_targets & ~target_bit);
+      hwymypffft::Plan<float> plan;
+      if (!check(hwymypffft::Plan<float>::try_create(n, hwymypffft::TransformKind::kComplex, plan) ==
+                     hwymypffft::Status::kOk, "plan under forced target")) {
+        hwy::DisableTargets(0);
+        return false;
+      }
+      std::vector<float> out(2u * n);
+      if (!check(plan.transform_ordered(inp.data(), out.data(), nullptr,
+                                        hwymypffft::Direction::kForward) == hwymypffft::Status::kOk,
+                 "transform under forced target")) {
+        hwy::DisableTargets(0);
+        return false;
+      }
+      std::printf("  Dispatch target tested: %s (N=%zu, lanes=%zu)\n",
+                  plan.active_target_name(), n, plan.simd_lanes());
+      if (!have_ref) {
+        ref_out = out;
+        have_ref = true;
+      } else {
+        for (std::size_t i = 0; i < out.size(); ++i) {
+          if (std::abs(out[i] - ref_out[i]) > 1e-4f) {
+            hwy::DisableTargets(0);
+            return check(false, "cross-target dispatch parity mismatch");
+          }
         }
       }
     }

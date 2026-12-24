@@ -14,18 +14,21 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FOLDERS = ("include", "src", "tests", "bench")
+# compat/include holds upstream's headers, verbatim, under upstream's own notices.
+FOLDERS = ("include", "src", "tests", "bench", "compat/src")
 SUFFIXES = {".h", ".c", ".hpp", ".cpp"}
 HEADER_LINES = 5
 PROJECT = "Copyright (c) 2026 SalatielBM22"
 UPSTREAM = ("Márton Danóczy", "Julien Pommier")
 PORTED = frozenset({
+    "compat/src/api.hpp",
+    "compat/src/pffft_types.cpp",
     "src/plan_setup.hpp",
     "src/pffft_hwy-inl.hpp",
     "src/pffft_hwy.cpp",
     *(f"src/kernels/{name}-inl.hpp" for name in (
         "convolve", "finalize_cplx", "finalize_real", "radices_cplx", "radices_real",
-        "radices_real_bwd", "radices_real_fwd", "reorder", "simd_ops")),
+        "radices_real_bwd", "radices_real_fwd", "reorder", "simd_ops", "zero_phase")),
 })
 
 

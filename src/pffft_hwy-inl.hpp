@@ -20,23 +20,13 @@
 #include "src/kernels/radices_cplx-inl.hpp"
 #include "src/kernels/radices_real-inl.hpp"
 #include "src/kernels/reorder-inl.hpp"
+#include "src/kernels/zero_phase-inl.hpp"
 
 HWY_BEFORE_NAMESPACE();
 namespace hwymypffft {
 namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
-
-// Widest vector the transforms use: 512 bits. It bounds the finalize tile, which
-// lives on the stack. Only scalable targets wider than that are affected.
-template <typename T>
-using WideTag = hn::CappedTag<T, 64u / sizeof(T)>;
-
-// Targets sixteen lanes wide have an eight-lane tier between their own width and
-// the four-lane fallback. try_create only picks it on them, so elsewhere its
-// entry points forward to the native-width kernels, which are the same width.
-template <typename T>
-inline constexpr bool kHasEightLaneTier = hn::MaxLanes(WideTag<T>()) > 8u;
 
 template <typename T>
 std::size_t QueryActiveLanes() {

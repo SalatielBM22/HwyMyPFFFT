@@ -87,7 +87,8 @@ def main() -> int:
         for dtype in ("f32", "f64"):
             for kind, direction in (("complex", "forward"), ("complex", "backward"), ("real", "forward")):
                 dir_tag = "fwd" if direction == "forward" else "bwd"
-                for n in (32, 64, 96, 128, 160, 256):
+                sizes = (16, 48) if kind == "complex" else ()
+                for n in sizes + (32, 64, 96, 128, 160, 256):
                     stem = f"{dtype}_{kind}_{dir_tag}_{n}"
                     in_p = dump_dir / f"{stem}_in.bin"
                     out_p = dump_dir / f"{stem}_out.bin"

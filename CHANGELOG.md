@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 - Assembly audit of the hot loops, a 169-bit reference check and a copyright-header check.
 - `cmake --install` and a CMake package: `find_package(HwyMyPFFFT CONFIG)` with the `HwyMyPFFFT::hwymypffft` target. The static library is position-independent, so a shared library can link it, and a sanitizer build hands the runtime on to whoever links it.
 - C wrapper: `reorder` and `zconvolve_no_accu`.
+- Complex transforms of 16 points, the smallest size upstream takes.
+- Zero-phase filtering: `Plan::zconvert_zero_phase` and `Plan::zconvolve_zero_phase`.
+- `HwyMyPFFFT::pffft`, the `pffft.h`, `pffft_double.h` and `pffft.hpp` API over this library, tested with upstream's own tests.
 
 ### Changed
 

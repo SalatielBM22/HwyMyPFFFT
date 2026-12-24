@@ -21,7 +21,8 @@ enum class TransformKind : std::uint8_t {
   kComplex = 1,
 };
 
-inline constexpr std::size_t kMinTransformSize = 32;
+// Smallest complex size; a real transform starts at 32.
+inline constexpr std::size_t kMinTransformSize = 16;
 inline constexpr std::size_t kMaxTransformSize = (std::size_t{1} << 26);
 
 [[nodiscard]] constexpr bool is_valid_transform_size(std::size_t n,
@@ -33,7 +34,7 @@ inline constexpr std::size_t kMaxTransformSize = (std::size_t{1} << 26);
     return false;
   }
   // PFFFT requires N to be a multiple of 32 for real transforms and 16 for
-  // complex transforms (with overall N >= 32 and prime factors only in {2, 3, 5}).
+  // complex transforms, with prime factors only in {2, 3, 5}.
   const std::size_t required_multiple = (kind == TransformKind::kReal) ? 32u : 16u;
   if ((n % required_multiple) != 0) {
     return false;
@@ -44,6 +45,9 @@ inline constexpr std::size_t kMaxTransformSize = (std::size_t{1} << 26);
   while ((rem % 5u) == 0u) rem /= 5u;
   return rem == 1u;
 }
+
+// The name of the Highway target that a plan created now would run on.
+[[nodiscard]] const char* dispatched_target_name() noexcept;
 
 template <typename T>
 class Plan {
@@ -132,6 +136,24 @@ class Plan {
                                          ConstUnorderedSpectrumView<T> dft_b,
                                          UnorderedSpectrumView<T> out,
                                          T scale) const noexcept;
+
+  // Zero-phase filtering, for real plans (kInvalidArgument otherwise): a
+  // linear-phase filter centred at t = 0, its left-hand taps wrapped to the end
+  // of the block, has a real spectrum.
+  //
+  // zconvert_zero_phase keeps the real parts of such a filter's unordered
+  // spectrum, scaled by scale / N, and zeroes the imaginary ones; the Nyquist
+  // value, which shares a lane with them, is kept. The result is only meaningful
+  // to zconvolve_zero_phase. input may be output.
+  [[nodiscard]] Status zconvert_zero_phase(ConstUnorderedSpectrumView<T> input,
+                                           UnorderedSpectrumView<T> output,
+                                           T scale) const noexcept;
+
+  // out = x * zero_phase. With scale == 1 in the conversion, forward, this and
+  // backward give the circular convolution at unit gain. All may be the same.
+  [[nodiscard]] Status zconvolve_zero_phase(ConstUnorderedSpectrumView<T> x,
+                                            ConstUnorderedSpectrumView<T> zero_phase,
+                                            UnorderedSpectrumView<T> out) const noexcept;
 
  private:
   std::unique_ptr<Impl> impl_;

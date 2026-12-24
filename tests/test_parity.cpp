@@ -2,7 +2,7 @@
 // Licensed under BSD 3-Clause License (see LICENSE).
 //
 // Full parity suite against upstream marton78/pffft (float & double),
-// covering mixed-radix sizes 2^a 3^b 5^c from N=32 to N=65536, in-place &
+// covering mixed-radix sizes 2^a 3^b 5^c from N=16 to N=65536, in-place &
 // out-of-place, unaligned caller buffers, ordered/unordered/reorder, Parseval,
 // and real/complex unordered spectral convolution.
 
@@ -371,6 +371,12 @@ int main(int argc, char** argv) {
   if (argc == 3 && std::strcmp(argv[1], "--dump-oracle-dir") == 0) {
     const std::filesystem::path dir(argv[2]);
     std::filesystem::create_directories(dir);
+    for (std::size_t n : {16u, 48u}) {
+      dump_oracle_case<float>(dir, n, hwymypffft::TransformKind::kComplex, hwymypffft::Direction::kForward);
+      dump_oracle_case<float>(dir, n, hwymypffft::TransformKind::kComplex, hwymypffft::Direction::kBackward);
+      dump_oracle_case<double>(dir, n, hwymypffft::TransformKind::kComplex, hwymypffft::Direction::kForward);
+      dump_oracle_case<double>(dir, n, hwymypffft::TransformKind::kComplex, hwymypffft::Direction::kBackward);
+    }
     for (std::size_t n : {32u, 64u, 96u, 128u, 160u, 256u}) {
       dump_oracle_case<float>(dir, n, hwymypffft::TransformKind::kComplex, hwymypffft::Direction::kForward);
       dump_oracle_case<float>(dir, n, hwymypffft::TransformKind::kComplex, hwymypffft::Direction::kBackward);
@@ -383,7 +389,7 @@ int main(int argc, char** argv) {
   }
 
   const std::size_t cplx_sizes[] = {
-      32, 48, 64, 80, 96, 128, 160, 192, 240, 256, 320, 384, 480,
+      16, 32, 48, 64, 80, 96, 128, 160, 192, 240, 256, 320, 384, 480,
       512, 768, 1024, 1536, 2048, 3072, 4096, 8192, 16384, 32768, 65536};
   const std::size_t real_sizes[] = {
       32, 64, 96, 128, 160, 192, 256, 320, 384, 480, 512, 640, 768,
@@ -401,6 +407,12 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
+  for (std::size_t n : {16u, 48u}) {  // complex only: a real transform needs 32
+    if (!check_circular_convolution<float>(n, hwymypffft::TransformKind::kComplex) ||
+        !check_circular_convolution<double>(n, hwymypffft::TransformKind::kComplex)) {
+      return 1;
+    }
+  }
   for (std::size_t n : {32u, 64u, 96u, 128u, 160u, 256u, 384u, 512u}) {
     if (!check_circular_convolution<float>(n, hwymypffft::TransformKind::kComplex) ||
         !check_circular_convolution<double>(n, hwymypffft::TransformKind::kComplex) ||
@@ -410,6 +422,6 @@ int main(int argc, char** argv) {
     }
   }
 
-  std::printf("All upstream marton78/pffft parity, Parseval, in-place, unaligned & convolution tests passed (N=32..65536, f32 & f64).\n");
+  std::printf("All upstream marton78/pffft parity, Parseval, in-place, unaligned & convolution tests passed (N=16..65536, f32 & f64).\n");
   return 0;
 }

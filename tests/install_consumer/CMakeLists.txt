@@ -15,6 +15,18 @@ if(CONSUMER_C)
   target_link_libraries(consumer_c PRIVATE HwyMyPFFFT::hwymypffft)
 endif()
 
+option(CONSUMER_PFFFT "Also build the pffft.h consumer (needs HwyMyPFFFT::pffft)" ON)
+if(CONSUMER_PFFFT)
+  add_executable(consumer_pffft pffft.c)
+  target_link_libraries(consumer_pffft PRIVATE HwyMyPFFFT::pffft)
+  if(NOT MSVC)
+    target_link_libraries(consumer_pffft PRIVATE m)
+  endif()
+  add_executable(consumer_pffft_cpp pffft.cpp)
+  target_link_libraries(consumer_pffft_cpp PRIVATE HwyMyPFFFT::pffft)
+  set_target_properties(consumer_pffft_cpp PROPERTIES CXX_STANDARD 14 CXX_EXTENSIONS OFF)
+endif()
+
 # A plugin or a language binding links the static library into a shared one.
 add_library(consumer_shared SHARED main.cpp)
 target_link_libraries(consumer_shared PRIVATE HwyMyPFFFT::hwymypffft)

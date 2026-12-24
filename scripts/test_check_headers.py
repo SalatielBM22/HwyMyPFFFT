@@ -46,6 +46,13 @@ class Headers(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertRegex(problems[0], r"\Asrc/plan_setup.hpp: .*Danóczy.*Pommier")
 
+    def test_compat_sources_are_checked_and_vendored_headers_are_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, {"compat/src/a.cpp": "int a;\n",
+                              "compat/include/pffft/pffft.h": "/* upstream's own notice */\n"})
+            problems = check_headers.problems(root)
+        self.assertEqual([p.split(":")[0] for p in problems], ["compat/src/a.cpp"])
+
     def test_exit_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = tree(tmp, {"src/a.cpp": OURS})
