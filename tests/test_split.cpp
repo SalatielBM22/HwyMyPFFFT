@@ -15,6 +15,10 @@
 
 #include "src/target_policy.hpp"  // the kernels under test must be the library's
 
+// One copy of the comparison per target, so that every vector width runs.
+#undef HWY_TARGET_INCLUDE
+#define HWY_TARGET_INCLUDE "tests/test_split.cpp"
+#include <hwy/foreach_target.h>  // IWYU pragma: keep
 #include <hwy/aligned_allocator.h>
 #include <hwy/highway.h>
 
@@ -23,9 +27,10 @@
 #include "pffft/pffft_double.h"
 #include "src/pffft_hwy-inl.hpp"
 
-namespace {
+#ifndef HWYMYPFFFT_TESTS_TEST_SPLIT_ONCE_
+#define HWYMYPFFFT_TESTS_TEST_SPLIT_ONCE_
+namespace split_test {
 
-namespace hn = hwy::HWY_NAMESPACE;
 using hwymypffft::Direction;
 using hwymypffft::TransformKind;
 
@@ -40,6 +45,15 @@ std::vector<T> signal(std::size_t count) {
   }
   return x;
 }
+
+}  // namespace split_test
+#endif  // HWYMYPFFFT_TESTS_TEST_SPLIT_ONCE_
+
+HWY_BEFORE_NAMESPACE();
+namespace split_test {
+namespace HWY_NAMESPACE {
+
+namespace hn = hwy::HWY_NAMESPACE;
 
 template <class D, typename T = hn::TFromD<D>>
 bool same_bits(D d, std::size_t n) {
@@ -63,6 +77,11 @@ bool same_bits(D d, std::size_t n) {
   }
   const std::size_t nf = static_cast<std::size_t>(ifac[1]);
   hwymypffft::detail::BuildPassPlan(ncvec, ifac, true, passes);
+  // Otherwise the comparison below would set unsplit against unsplit.
+  if (nf >= 3u && hwymypffft::detail::SplitLevels(count * sizeof(T), nf, passes, 64u) == 0u) {
+    std::printf("FAIL: N=%zu width %zu does not split\n", n, w);
+    return false;
+  }
 
   const std::vector<T> in = signal<T>(count);
   const auto run = [&](std::size_t split, Direction dir, bool ordered, bool in_place) {
@@ -91,16 +110,79 @@ bool same_bits(D d, std::size_t n) {
   return true;
 }
 
+// The widest tag of the target and the narrower tiers below it. A width of one
+// never splits.
 template <typename T>
 bool all_widths() {
-  // Powers of two, and factors 3 and 5 so every radix takes a turn as the split.
+  // Powers of two, and sizes with factors 3 and 5.
   for (const std::size_t n : {256u, 1024u, 4096u, 8192u, 2304u, 6400u, 3840u, 16384u, 65536u}) {
-    if (!same_bits(hn::CappedTag<T, 1>{}, n) || !same_bits(hn::CappedTag<T, 2>{}, n) ||
+    if (!same_bits(hn::CappedTag<T, 2>{}, n) || !same_bits(hn::CappedTag<T, 4>{}, n) ||
+        !same_bits(hn::CappedTag<T, 8>{}, n) ||
         !same_bits(hwymypffft::HWY_NAMESPACE::WideTag<T>{}, n)) {
       return false;
     }
   }
   return true;
+}
+
+bool AllWidthsMatch() {
+#if HWY_TARGET != HWY_SCALAR
+  return all_widths<float>() && all_widths<double>();
+#else
+  return true;  // one lane never splits
+#endif
+}
+
+}  // namespace HWY_NAMESPACE
+}  // namespace split_test
+HWY_AFTER_NAMESPACE();
+
+#if HWY_ONCE
+namespace split_test {
+
+HWY_EXPORT(AllWidthsMatch);
+
+// The other ways to call a plan give the bits of the out-of-place ordered
+// transform: in place, with the plan's own work area, from buffers that are not
+// vector aligned, and through the unordered layout.
+template <typename T>
+bool same_through_the_api(const hwymypffft::Plan<T>& plan, const std::vector<T>& in,
+                          const T* expected, Direction dir) {
+  const std::size_t count = in.size();
+  const std::size_t bytes = count * sizeof(T);
+  auto work = hwy::AllocateAligned<T>(count);
+  auto buffer = hwy::AllocateAligned<T>(count + 1u);
+  auto spectrum = hwy::AllocateAligned<T>(count);
+  const auto check = [&](hwymypffft::Status status, const T* got, const char* what) {
+    if (status == hwymypffft::Status::kOk && std::memcmp(got, expected, bytes) == 0) return true;
+    std::printf("FAIL: N=%zu %s dir %d %s\n", count / 2u, plan.active_target_name(),
+                static_cast<int>(dir), what);
+    return false;
+  };
+
+  for (T* const own : {buffer.get(), buffer.get() + 1}) {  // aligned, then not
+    std::memcpy(own, in.data(), bytes);
+    if (!check(plan.transform_ordered(own, own, nullptr, dir), own, "in place")) return false;
+  }
+
+  // The same transform through the unordered layout, in place.
+  const hwymypffft::SpectrumLayoutTag layout = plan.spectrum_layout();
+  T* const own = buffer.get();
+  if (dir == Direction::kForward) {
+    std::memcpy(own, in.data(), bytes);
+    const hwymypffft::UnorderedSpectrumView<T> same{own, layout};
+    if (plan.transform_unordered(own, same, work.get(), dir) != hwymypffft::Status::kOk) {
+      return check(hwymypffft::Status::kPlanBusy, own, "unordered forward");
+    }
+    return check(plan.reorder(same, spectrum.get(), dir), spectrum.get(), "unordered forward");
+  }
+  // Backward: `in`, taken as an ordered spectrum, moved to the unordered layout.
+  const hwymypffft::ConstUnorderedSpectrumView<T> ordered{in.data(), layout};
+  if (plan.reorder(ordered, own, dir) != hwymypffft::Status::kOk) {
+    return check(hwymypffft::Status::kPlanBusy, own, "reorder backward");
+  }
+  const hwymypffft::UnorderedSpectrumView<T> same{own, layout};
+  return check(plan.transform_unordered(own, same, nullptr, dir), own, "unordered backward");
 }
 
 // A size past the threshold, through the public API, against upstream.
@@ -141,6 +223,7 @@ bool matches_upstream(std::size_t n, NewSetup new_setup, Transform transform, De
                   static_cast<int>(dir), snr);
       ok = false;
     }
+    ok = same_through_the_api(plan, in, out.get(), dir) && ok;
   }
   destroy(setup);
   return ok;
@@ -151,36 +234,48 @@ bool policy_holds() {
   using hwymypffft::detail::SplitThreshold;
   constexpr std::size_t kMiB = std::size_t{1} << 20;
   hwymypffft::detail::PassGeom passes[4] = {{4, 1, 16, 0}, {4, 4, 4, 0}, {4, 16, 1, 0}, {}};
+  hwymypffft::detail::PassGeom longer[5] = {{4, 1, 64, 0}, {4, 4, 16, 0}, {4, 16, 4, 0},
+                                            {4, 64, 1, 0}, {}};
   const bool ok = SplitThreshold(kMiB) == kMiB / 2 && SplitThreshold(16 * kMiB) == kMiB / 2 &&
                   SplitThreshold(16 * kMiB + 1) == kNever &&
                   // three passes split once, two never
                   hwymypffft::detail::SplitLevels(8 * kMiB, 3, passes, kMiB / 2) == 1u &&
                   hwymypffft::detail::SplitLevels(8 * kMiB, 2, passes, kMiB / 2) == 0u &&
-                  hwymypffft::detail::SplitLevels(kMiB / 2, 3, passes, kMiB / 2) == 0u;
+                  hwymypffft::detail::SplitLevels(kMiB / 2, 3, passes, kMiB / 2) == 0u &&
+                  hwymypffft::detail::SplitLevels(kMiB / 2 + 1, 3, passes, kMiB / 2) == 1u &&
+                  // and again while a block is still too large
+                  hwymypffft::detail::SplitLevels(8 * kMiB, 4, longer, kMiB / 2) == 2u;
   if (!ok) std::printf("FAIL: split policy\n");
   return ok;
 }
 
 bool on_current_target() {
-  // 3 * 5 * 2^14 points: about 2 MiB of floats, 4 MiB of doubles.
-  constexpr std::size_t kLong = 245760;
-  return matches_upstream<float, PFFFT_Setup>(kLong, pffft_new_setup, pffft_transform_ordered,
-                                              pffft_destroy_setup, 120.0) &&
-         matches_upstream<double, PFFFTD_Setup>(kLong, pffftd_new_setup, pffftd_transform_ordered,
-                                                pffftd_destroy_setup, 280.0);
+  // 3 * 5 * 2^14 points split once or twice. 2^20 points split twice or more:
+  // 8 MiB of floats, 16 MiB of doubles, the largest that splits.
+  for (const std::size_t n : {245760u, 1048576u}) {
+    if (!matches_upstream<float, PFFFT_Setup>(n, pffft_new_setup, pffft_transform_ordered,
+                                              pffft_destroy_setup, 120.0) ||
+        !matches_upstream<double, PFFFTD_Setup>(n, pffftd_new_setup, pffftd_transform_ordered,
+                                                pffftd_destroy_setup, 290.0)) {
+      return false;
+    }
+  }
+  return true;
 }
 
-}  // namespace
+}  // namespace split_test
 
 int main() {
-  if (!policy_holds() || !all_widths<float>() || !all_widths<double>()) return 1;
+  using namespace split_test;
+  if (!policy_holds()) return 1;
   const std::int64_t all_targets = hwy::SupportedTargets();
   for (std::int64_t t = all_targets; t != 0; t &= (t - 1)) {
     hwy::DisableTargets(all_targets & ~(t & -t));
-    const bool ok = on_current_target();
+    const bool ok = HWY_DYNAMIC_DISPATCH(AllWidthsMatch)() && on_current_target();
     hwy::DisableTargets(0);
     if (!ok) return 1;
   }
   std::printf("OK: split and breadth-first transforms agree.\n");
   return 0;
 }
+#endif  // HWY_ONCE
