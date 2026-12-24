@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 
 ### Changed
 
+- Real radix-3 and 5 passes and the forward radix-4 pass address their vectors by element offsets, which an x86-64 address can scale by itself. The results are bit for bit the same. On one shared x86-64 Xeon (AVX2 and AVX3, `float`), real transforms that run four lanes wide, such as `N = 480` and `4800`, are about 1.1 to 1.4 times as fast, forward and backward (medians of 21 interleaved runs on a host whose A/A spread is wide). On one Cortex-A78 their times did not change.
 - Complex transforms take less time: the first radix-4 pass reads the interleaved input, the last backward pass writes the interleaved output, and the 8-lane `float` finalize loads its rows in halves. The results are bit for bit the same. On one x86-64 Xeon with AVX2: forward 9 to 25% faster, backward up to 16%, forward real `float` up to 10%. On one Cortex-A78: complex 2 to 11% faster up to 32768 points and real unchanged; longer transforms timed too unevenly to say.
 - Complex and real transforms whose array is over 512 KiB and at most 16 MiB (real ones on ARM64: over 2 MiB) run block by block, as upstream's split transforms do, in less time. The results are bit for bit those of this library's unsplit passes.
 - The default ARM64 build no longer includes the `SVE2_128`, `SVE2` and `SVE` targets (`HWYMYPFFFT_ENABLE_SVE` restores them).
