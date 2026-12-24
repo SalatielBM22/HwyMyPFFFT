@@ -25,6 +25,46 @@ namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
 
+// The DFT-8 edge bins for four lanes, written out in T as upstream computes
+// them (REAL_FINALIZE_EDGE, REAL_PREPROCESS_EDGE). The double-precision table
+// loops of the other widths cost up to a fifth of a short real transform here.
+template <typename T>
+HWY_INLINE void RealFinalizeEdges4(const T* HWY_RESTRICT cr,
+                                   const T* HWY_RESTRICT ci,
+                                   T* HWY_RESTRICT out) noexcept {
+  const T r = static_cast<T>(0.70710678118654752440);
+  const T c0 = cr[0], c1 = cr[1], c2 = cr[2], c3 = cr[3];
+  const T v0 = ci[0], v2 = ci[2];
+  const T sum = r * (ci[1] + ci[3]), diff = r * (ci[1] - ci[3]);
+  out[0] = (c0 + c2) + (c1 + c3);
+  out[4] = (c0 + c2) - (c1 + c3);
+  out[8] = v0 + diff;
+  out[12] = -v2 - sum;
+  out[16] = c0 - c2;
+  out[20] = c3 - c1;
+  out[24] = v0 - diff;
+  out[28] = v2 - sum;
+}
+
+template <typename T>
+HWY_INLINE void RealPreprocessEdges4(const T* HWY_RESTRICT xr,
+                                     const T* HWY_RESTRICT xi,
+                                     T* HWY_RESTRICT out_cr,
+                                     T* HWY_RESTRICT out_ci) noexcept {
+  const T r2 = static_cast<T>(1.41421356237309504880);
+  const T two = static_cast<T>(2);
+  const T sum0 = xr[0] + xi[0], diff0 = xr[0] - xi[0];
+  const T diff13 = xr[1] - xr[3], sum13 = xi[1] + xi[3];
+  out_cr[0] = sum0 + two * xr[2];
+  out_cr[1] = diff0 - two * xi[2];
+  out_cr[2] = sum0 - two * xr[2];
+  out_cr[3] = diff0 + two * xi[2];
+  out_ci[0] = two * (xr[1] + xr[3]);
+  out_ci[1] = r2 * (diff13 - sum13);
+  out_ci[2] = two * (xi[3] - xi[1]);
+  out_ci[3] = -r2 * (diff13 + sum13);
+}
+
 template <class D, typename T = hn::TFromD<D>>
 HWY_INLINE void RealFinalizeBlock(D d,
                                   const T* in0_ptr,
@@ -159,7 +199,9 @@ HWY_NOINLINE void RealFinalize(D d,
   const T* ci = in + (2u * ncvec - 1u) * w;
   RealFinalizeBlock(d, zero_ptr, zero_ptr, in + w, e, w_twiddles, out, work_tile);
 
-  {
+  if (w == 4u) {
+    RealFinalizeEdges4(cr, ci, out);
+  } else {
     double sum_dc = 0.0, sum_nyq = 0.0;
     for (std::size_t c = 0; c < w; ++c) {
       const double v = static_cast<double>(cr[c]);
@@ -351,6 +393,11 @@ HWY_NOINLINE void RealPreprocess(D d,
 
   T* out_cr = out;
   T* out_ci = out + (2u * ncvec - 1u) * w;
+  if (w == 4u) {
+    RealPreprocessEdges4(xr, xi, out_cr, out_ci);
+    return;
+  }
+
   const double xr0 = static_cast<double>(xr[0]);
   const double xi0 = static_cast<double>(xi[0]);
   for (std::size_t c = 0; c < w; ++c) {
