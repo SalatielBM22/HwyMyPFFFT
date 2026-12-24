@@ -1,10 +1,10 @@
 // Copyright (c) 2026 SalatielBM22 (HwyMyPFFFT)
 // Licensed under BSD 3-Clause License (see LICENSE).
 //
-// Long complex transforms are split into blocks. Splitting changes only the
-// order of the work, so it has to give bit for bit what the breadth-first
-// passes give; a small threshold forces several levels at sizes cheap to test.
-// Plans are then checked against upstream at a size the real threshold splits.
+// Long transforms are split into blocks. Splitting changes only the order of
+// the work, so it has to give bit for bit what the breadth-first passes give;
+// a small threshold forces several levels at sizes cheap to test. Plans are
+// then checked against upstream at sizes the real threshold splits.
 
 #include <cmath>
 #include <cstddef>
@@ -56,11 +56,13 @@ namespace HWY_NAMESPACE {
 namespace hn = hwy::HWY_NAMESPACE;
 
 template <class D, typename T = hn::TFromD<D>>
-bool same_bits(D d, std::size_t n) {
+bool same_bits(D d, std::size_t n, TransformKind kind) {
   const std::size_t w = hn::Lanes(d);
-  if (n % (w * w) != 0u) return true;
-  const std::size_t count = 2u * n;
-  const std::size_t ncvec = n / w;
+  const bool real = kind == TransformKind::kReal;
+  if (n % ((real ? 2u : 1u) * w * w) != 0u) return true;
+  const std::size_t count = (real ? 1u : 2u) * n;
+  const std::size_t ncvec = (real ? n / 2u : n) / w;
+  const std::size_t n_sub = n / w;
 
   int ifac[hwymypffft::detail::kIfacMaxSize]{};
   hwymypffft::detail::PassGeom passes[hwymypffft::detail::kIfacMaxSize]{};
@@ -71,12 +73,15 @@ bool same_bits(D d, std::size_t n) {
   std::memset(p_tw.get(), 0, (2u * ncvec + 4u) * sizeof(T));
   hwymypffft::detail::InitFinalizeTwiddles<T>(n, ncvec, w, e_tw.get());
   hwymypffft::detail::InitWideTwiddles(w, w_tw.get());
-  if (!hwymypffft::detail::InitComplexTwiddles<T>(static_cast<int>(ncvec), p_tw.get(), ifac)) {
+  const bool factored =
+      real ? hwymypffft::detail::InitRealTwiddles<T>(static_cast<int>(n_sub), p_tw.get(), ifac, w)
+           : hwymypffft::detail::InitComplexTwiddles<T>(static_cast<int>(n_sub), p_tw.get(), ifac);
+  if (!factored) {
     std::printf("FAIL: no factors for N=%zu width %zu\n", n, w);
     return false;
   }
   const std::size_t nf = static_cast<std::size_t>(ifac[1]);
-  hwymypffft::detail::BuildPassPlan(ncvec, ifac, true, passes);
+  hwymypffft::detail::BuildPassPlan(n_sub, ifac, !real, passes);
   // Otherwise the comparison below would set unsplit against unsplit.
   if (nf >= 3u && hwymypffft::detail::SplitLevels(count * sizeof(T), nf, passes, 64u) == 0u) {
     std::printf("FAIL: N=%zu width %zu does not split\n", n, w);
@@ -88,7 +93,7 @@ bool same_bits(D d, std::size_t n) {
     std::vector<T> out = in_place ? in : std::vector<T>(count);
     hwymypffft::HWY_NAMESPACE::TransformInternal(
         d, in_place ? out.data() : in.data(), out.data(), scratch.get(), e_tw.get(), p_tw.get(),
-        w_tw.get(), n, ncvec, nf, passes, TransformKind::kComplex, dir, ordered, split);
+        w_tw.get(), n, ncvec, nf, passes, kind, dir, ordered, split);
     return out;
   };
 
@@ -116,10 +121,13 @@ template <typename T>
 bool all_widths() {
   // Powers of two, and sizes with factors 3 and 5.
   for (const std::size_t n : {256u, 1024u, 4096u, 8192u, 2304u, 6400u, 3840u, 16384u, 65536u}) {
-    if (!same_bits(hn::CappedTag<T, 2>{}, n) || !same_bits(hn::CappedTag<T, 4>{}, n) ||
-        !same_bits(hn::CappedTag<T, 8>{}, n) ||
-        !same_bits(hwymypffft::HWY_NAMESPACE::WideTag<T>{}, n)) {
-      return false;
+    for (const TransformKind kind : {TransformKind::kComplex, TransformKind::kReal}) {
+      if (!same_bits(hn::CappedTag<T, 2>{}, n, kind) ||
+          !same_bits(hn::CappedTag<T, 4>{}, n, kind) ||
+          !same_bits(hn::CappedTag<T, 8>{}, n, kind) ||
+          !same_bits(hwymypffft::HWY_NAMESPACE::WideTag<T>{}, n, kind)) {
+        return false;
+      }
     }
   }
   return true;
@@ -155,7 +163,7 @@ bool same_through_the_api(const hwymypffft::Plan<T>& plan, const std::vector<T>&
   auto spectrum = hwy::AllocateAligned<T>(count);
   const auto check = [&](hwymypffft::Status status, const T* got, const char* what) {
     if (status == hwymypffft::Status::kOk && std::memcmp(got, expected, bytes) == 0) return true;
-    std::printf("FAIL: N=%zu %s dir %d %s\n", count / 2u, plan.active_target_name(),
+    std::printf("FAIL: N=%zu %s dir %d %s\n", plan.size(), plan.active_target_name(),
                 static_cast<int>(dir), what);
     return false;
   };
@@ -187,22 +195,22 @@ bool same_through_the_api(const hwymypffft::Plan<T>& plan, const std::vector<T>&
 
 // A size past the threshold, through the public API, against upstream.
 template <typename T, class Setup, class NewSetup, class Transform, class Destroy>
-bool matches_upstream(std::size_t n, NewSetup new_setup, Transform transform, Destroy destroy,
-                      double min_snr) {
+bool matches_upstream(std::size_t n, TransformKind kind, NewSetup new_setup, Transform transform,
+                      Destroy destroy, double min_snr) {
+  const bool real = kind == TransformKind::kReal;
   hwymypffft::Plan<T> plan;
-  if (hwymypffft::Plan<T>::try_create(n, TransformKind::kComplex, plan) !=
-      hwymypffft::Status::kOk) {
+  if (hwymypffft::Plan<T>::try_create(n, kind, plan) != hwymypffft::Status::kOk) {
     std::printf("FAIL: no plan for N=%zu\n", n);
     return false;
   }
-  const std::size_t count = 2u * n;
+  const std::size_t count = (real ? 1u : 2u) * n;
   const std::vector<T> in = signal<T>(count);
   auto out = hwy::AllocateAligned<T>(count);
   auto ref = hwy::AllocateAligned<T>(count);
   auto aligned_in = hwy::AllocateAligned<T>(count);
   auto work = hwy::AllocateAligned<T>(count);
   std::memcpy(aligned_in.get(), in.data(), count * sizeof(T));
-  Setup* setup = new_setup(static_cast<int>(n), PFFFT_COMPLEX);
+  Setup* setup = new_setup(static_cast<int>(n), real ? PFFFT_REAL : PFFFT_COMPLEX);
 
   bool ok = true;
   for (const Direction dir : {Direction::kForward, Direction::kBackward}) {
@@ -236,8 +244,14 @@ bool policy_holds() {
   hwymypffft::detail::PassGeom passes[4] = {{4, 1, 16, 0}, {4, 4, 4, 0}, {4, 16, 1, 0}, {}};
   hwymypffft::detail::PassGeom longer[5] = {{4, 1, 64, 0}, {4, 4, 16, 0}, {4, 16, 4, 0},
                                             {4, 64, 1, 0}, {}};
-  const bool ok = SplitThreshold(kMiB) == kMiB / 2 && SplitThreshold(16 * kMiB) == kMiB / 2 &&
-                  SplitThreshold(16 * kMiB + 1) == kNever &&
+  using hwymypffft::detail::kRealSplitAboveBytes;
+  const bool ok = SplitThreshold(kMiB / 2, false) == kNever &&
+                  SplitThreshold(kMiB, false) == kMiB / 2 &&
+                  SplitThreshold(16 * kMiB, false) == kMiB / 2 &&
+                  SplitThreshold(16 * kMiB + 1, false) == kNever &&
+                  SplitThreshold(kRealSplitAboveBytes, true) == kNever &&
+                  SplitThreshold(kRealSplitAboveBytes + 1, true) == kMiB / 2 &&
+                  SplitThreshold(16 * kMiB + 1, true) == kNever &&
                   // three passes split once, two never
                   hwymypffft::detail::SplitLevels(8 * kMiB, 3, passes, kMiB / 2) == 1u &&
                   hwymypffft::detail::SplitLevels(8 * kMiB, 2, passes, kMiB / 2) == 0u &&
@@ -250,14 +264,21 @@ bool policy_holds() {
 }
 
 bool on_current_target() {
-  // 3 * 5 * 2^14 points split once or twice. 2^20 points split twice or more:
-  // 8 MiB of floats, 16 MiB of doubles, the largest that splits.
-  for (const std::size_t n : {245760u, 1048576u}) {
-    if (!matches_upstream<float, PFFFT_Setup>(n, pffft_new_setup, pffft_transform_ordered,
-                                              pffft_destroy_setup, 120.0) ||
-        !matches_upstream<double, PFFFTD_Setup>(n, pffftd_new_setup, pffftd_transform_ordered,
-                                                pffftd_destroy_setup, 290.0)) {
-      return false;
+  // 3 * 5 * 2^14 complex or 2^16 real points are past every threshold without
+  // being a power of two. 2^20 complex and 2^21 real points split twice or
+  // more: 16 MiB of doubles, the largest that splits.
+  for (const TransformKind kind : {TransformKind::kComplex, TransformKind::kReal}) {
+    const bool real = kind == TransformKind::kReal;
+    const std::size_t mixed = std::size_t{15} << (real ? 16 : 14);
+    const std::size_t largest = std::size_t{1} << (real ? 21 : 20);
+    for (const std::size_t n : {mixed, largest}) {
+      if (!matches_upstream<float, PFFFT_Setup>(n, kind, pffft_new_setup, pffft_transform_ordered,
+                                                pffft_destroy_setup, 120.0) ||
+          !matches_upstream<double, PFFFTD_Setup>(n, kind, pffftd_new_setup,
+                                                  pffftd_transform_ordered,
+                                                  pffftd_destroy_setup, 290.0)) {
+        return false;
+      }
     }
   }
   return true;
