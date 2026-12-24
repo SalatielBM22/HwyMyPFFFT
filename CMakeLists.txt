@@ -17,22 +17,36 @@ option(HWYMYPFFFT_BUILD_BENCHMARKS "Build single-process interleaved benchmarks"
 option(HWYMYPFFFT_BUILD_C_API "Build thin extern \"C\" ABI wrapper" ON)
 option(HWYMYPFFFT_ENABLE_SVE "Also build the SVE2_128, SVE2 and SVE targets on ARM64" OFF)
 option(HWYMYPFFFT_ENABLE_SANITIZERS "Enable ASan + UBSan on GCC/Clang" OFF)
+option(HWYMYPFFFT_INSTALL "Install the library, its CMake package and Highway"
+  ${PROJECT_IS_TOP_LEVEL})
 
+include(GNUInstallDirs)
 include(FetchContent)
 
 # Pin Google Highway release tag
 set(HWY_ENABLE_CONTRIB OFF CACHE BOOL "" FORCE)
 set(HWY_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(HWY_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
-set(HWY_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+# The exported target links hwy, so installing this library installs Highway.
+# Without that, a parent project or -D keeps its own choice.
+if(HWYMYPFFFT_INSTALL)
+  set(HWY_ENABLE_INSTALL ON CACHE BOOL "" FORCE)
+else()
+  set(HWY_ENABLE_INSTALL OFF CACHE BOOL "")
+endif()
+set(HWYMYPFFFT_HIGHWAY_VERSION 1.4.0)
 
 FetchContent_Declare(
   highway
   GIT_REPOSITORY https://github.com/google/highway.git
-  GIT_TAG 1.4.0
+  GIT_TAG ${HWYMYPFFFT_HIGHWAY_VERSION}
   GIT_SHALLOW TRUE
 )
+# Highway writes CMAKE_PROJECT_VERSION, which is this project's, into libhwy.pc.
+set(_project_version ${CMAKE_PROJECT_VERSION})
+set(CMAKE_PROJECT_VERSION ${HWYMYPFFFT_HIGHWAY_VERSION})
 FetchContent_MakeAvailable(highway)
+set(CMAKE_PROJECT_VERSION ${_project_version})
 
 # Treat third-party Highway headers as SYSTEM so -Wpedantic stays strict on HwyMyPFFFT only
 get_target_property(_hwy_inc hwy INTERFACE_INCLUDE_DIRECTORIES)
@@ -45,11 +59,13 @@ add_library(hwymypffft STATIC
   src/pffft_hwy.cpp
 )
 add_library(HwyMyPFFFT::hwymypffft ALIAS hwymypffft)
+# So that a shared library (a plugin, a language binding) can link it.
+set_target_properties(hwymypffft PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_include_directories(hwymypffft
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -84,7 +100,8 @@ function(hwymypffft_apply_compile_options target_name)
     target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
     if(HWYMYPFFFT_ENABLE_SANITIZERS)
       target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-      target_link_options(${target_name} PRIVATE -fsanitize=address,undefined)
+      # PUBLIC: whoever links the static library needs the sanitizer runtime too.
+      target_link_options(${target_name} PUBLIC -fsanitize=address,undefined)
     endif()
   endif()
 endfunction()
@@ -99,6 +116,15 @@ if(HWYMYPFFFT_BUILD_TESTS OR HWYMYPFFFT_BUILD_BENCHMARKS)
   set(PFFFT_ENABLE_BENCHMARKS OFF CACHE BOOL "" FORCE)
   set(PFFFT_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
   set(PFFFT_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
+  # The oracle is never part of what this project installs. A parent project
+  # keeps its own choice about its own copy.
+  foreach(_option INSTALL_PFFFT INSTALL_PFDSP INSTALL_PFFASTCONV)
+    if(PROJECT_IS_TOP_LEVEL)
+      set(${_option} OFF CACHE BOOL "" FORCE)
+    else()
+      set(${_option} OFF CACHE BOOL "")
+    endif()
+  endforeach()
 
   FetchContent_Declare(
     pffft_upstream
@@ -231,4 +257,8 @@ if(HWYMYPFFFT_BUILD_BENCHMARKS)
         ENVIRONMENT "BENCH_BIN=$<TARGET_FILE:hwymypffft_bench>;PYTHONDONTWRITEBYTECODE=1")
     endif()
   endif()
+endif()
+
+if(HWYMYPFFFT_INSTALL)
+  include(cmake/install.cmake)
 endif()

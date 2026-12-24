@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 - Run-time dispatch across Highway targets, with a width that follows `N` (native, eight lanes, four lanes).
 - Benchmarks against upstream on every SIMD target, with generated tables and charts under `docs/benchmarks/`; runs on `main` publish their results.
 - Assembly audit of the hot loops, a 169-bit reference check and a copyright-header check.
+- `cmake --install` and a CMake package: `find_package(HwyMyPFFFT CONFIG)` with the `HwyMyPFFFT::hwymypffft` target. The static library is position-independent, so a shared library can link it, and a sanitizer build hands the runtime on to whoever links it.
+- C wrapper: `reorder` and `zconvolve_no_accu`.
 
 ### Changed
 
@@ -20,3 +22,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 - A plan can be shared between threads; a busy internal buffer is reported as `Status::kPlanBusy`.
 - Argument errors are reported in a fixed order, and a failed `try_create` leaves the existing plan intact.
 - The scalar-only build compiles and passes the tests.
+- `cmake --install` no longer installs upstream PFFFT, which is only a test oracle, into the prefix.

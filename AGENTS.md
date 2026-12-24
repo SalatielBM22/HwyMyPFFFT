@@ -27,7 +27,7 @@ cmake -S . -B build-scalar -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build-scalar -j
 ```
 
-Options: `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS`, `HWYMYPFFFT_BUILD_C_API` (all `ON`), `HWYMYPFFFT_ENABLE_SVE`, `HWYMYPFFFT_STATIC_DISPATCH`, `HWYMYPFFFT_ENABLE_SANITIZERS` (all `OFF`). The configure step downloads Highway and upstream PFFFT.
+Options: `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS`, `HWYMYPFFFT_BUILD_C_API` (all `ON`), `HWYMYPFFFT_INSTALL` (`ON` at top level), `HWYMYPFFFT_ENABLE_SVE`, `HWYMYPFFFT_STATIC_DISPATCH`, `HWYMYPFFFT_ENABLE_SANITIZERS` (all `OFF`). The configure step downloads Highway and upstream PFFFT.
 
 ## Test Commands
 
@@ -47,7 +47,7 @@ ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
 | `hwymypffft_smoke` | public API basics |
 | `hwymypffft_parity` | results against upstream PFFFT, both precisions, mixed radix, unaligned buffers |
 | `hwymypffft_ergun` | algebraic identities (impulse, linearity, shift) and numerical stress inputs |
-| `hwymypffft_c_api` | the C wrapper's error contract, compiled as C |
+| `hwymypffft_c_api` | the C wrapper, compiled as C: error contract, reorder and convolution results |
 | `hwymypffft_contract_rt` | error order, no allocation in execution, run-time target switching |
 | `hwymypffft_widths` | every kernel width the target has, from 1 lane up, against upstream; whole-line radix-4 stores |
 | `hwymypffft_dispatch_policy` | the width rule and the ARM64 target list |
@@ -61,6 +61,7 @@ python3 -m unittest discover -s scripts -p 'test_*.py'   # chart images are skip
 python3 scripts/check_headers.py
 python3 scripts/sync_bench_docs.py --check
 python3 scripts/check_quickstart.py --highway build-rel/_deps/highway-src
+python3 scripts/check_install.py --build build-rel
 python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity   # needs mpmath
 ```
 
@@ -74,6 +75,7 @@ python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity
 | Width or target policy | `hwymypffft_dispatch_policy` and `hwymypffft_widths`, plus a benchmark on a CPU with that width |
 | Anything that claims speed | an old-against-new benchmark on one host (below) |
 | README code blocks | `check_quickstart.py` |
+| Public headers, CMake targets or install rules | `check_install.py` |
 
 `hwymypffft_parity` compares both precisions with upstream (`float` SNR above 120 dB, `double` above 290 dB). The reference for accuracy is the 50-digit oracle, `scripts/verify_oracle_mpmath.py`, which works from the quantized input bytes: do not settle a `double` question with another double-precision library. The oracle covers complex transforms in both directions and real forward, at `N` = 32, 64, 96, 128, 160 and 256; real backward and larger sizes rest on the parity and round-trip tests.
 

@@ -67,6 +67,9 @@ jobs:
       - name: Build the README quick start (C++ and C projects)
         run: python3 scripts/check_quickstart.py --highway build-rel/_deps/highway-src
 
+      - name: Install, then build C++ and C projects against the package
+        run: python3 scripts/check_install.py --build build-rel
+
       - name: Audit AVX2 hot-loop assembly (Gate 4)
         run: |
           python3 scripts/audit_asm.py \
