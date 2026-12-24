@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "timestamp_utc": "2026-12-24T07:37:07.576769+00:00",
+  "timestamp_utc": "2026-12-24T17:28:06.860256+00:00",
   "label": "arm64",
-  "commit": "b8312a4b69f672e6c20cee0f4eac3dd772186686",
+  "commit": "2b4f941c1ffcbd82e0171a3ce76dfece87b27060",
   "dirty": false,
-  "github_run_id": "51536009674",
+  "github_run_id": "51633783915",
   "machine": "Linux aarch64",
   "cpu_model": "Neoverse-N2",
   "cpu_pinned": 1,
