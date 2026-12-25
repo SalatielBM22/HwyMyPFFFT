@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -45,7 +46,14 @@ using Clock = std::chrono::steady_clock;
 
 template <typename T>
 inline void do_not_optimize(const T* ptr) noexcept {
+#if defined(_MSC_VER) && !defined(__clang__)
+  // MSVC has no inline asm on x64: publish the pointer, then fence the compiler.
+  static const void* volatile sink;
+  sink = ptr;
+  std::atomic_signal_fence(std::memory_order_seq_cst);
+#else
   asm volatile("" : : "r"(ptr) : "memory");
+#endif
 }
 
 enum class BenchOp {
