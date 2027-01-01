@@ -109,11 +109,9 @@ int hwymypffft_zconvolve_accumulate_f32(const hwymypffft_plan_f32* plan,
                                         float* out,
                                         float scale) {
   if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
+  const hwymypffft::SpectrumLayoutTag tag = plan->cpp_plan.spectrum_layout();
   return static_cast<int>(plan->cpp_plan.zconvolve_accumulate(
-      plan->cpp_plan.bind_spectrum(dft_a),
-      plan->cpp_plan.bind_spectrum(dft_b),
-      plan->cpp_plan.bind_spectrum(out),
-      scale));
+      {dft_a, tag}, {dft_b, tag}, {out, tag}, scale));
 }
 
 int hwymypffft_zconvolve_no_accu_f32(const hwymypffft_plan_f32* plan,
@@ -122,11 +120,9 @@ int hwymypffft_zconvolve_no_accu_f32(const hwymypffft_plan_f32* plan,
                                      float* out,
                                      float scale) {
   if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
+  const hwymypffft::SpectrumLayoutTag tag = plan->cpp_plan.spectrum_layout();
   return static_cast<int>(plan->cpp_plan.zconvolve_no_accu(
-      plan->cpp_plan.bind_spectrum(dft_a),
-      plan->cpp_plan.bind_spectrum(dft_b),
-      plan->cpp_plan.bind_spectrum(out),
-      scale));
+      {dft_a, tag}, {dft_b, tag}, {out, tag}, scale));
 }
 
 int hwymypffft_reorder_f32(const hwymypffft_plan_f32* plan,
@@ -192,11 +188,9 @@ int hwymypffft_zconvolve_accumulate_f64(const hwymypffft_plan_f64* plan,
                                         double* out,
                                         double scale) {
   if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
+  const hwymypffft::SpectrumLayoutTag tag = plan->cpp_plan.spectrum_layout();
   return static_cast<int>(plan->cpp_plan.zconvolve_accumulate(
-      plan->cpp_plan.bind_spectrum(dft_a),
-      plan->cpp_plan.bind_spectrum(dft_b),
-      plan->cpp_plan.bind_spectrum(out),
-      scale));
+      {dft_a, tag}, {dft_b, tag}, {out, tag}, scale));
 }
 
 int hwymypffft_zconvolve_no_accu_f64(const hwymypffft_plan_f64* plan,
@@ -205,11 +199,9 @@ int hwymypffft_zconvolve_no_accu_f64(const hwymypffft_plan_f64* plan,
                                      double* out,
                                      double scale) {
   if (!plan) return static_cast<int>(hwymypffft::Status::kNullPointer);
+  const hwymypffft::SpectrumLayoutTag tag = plan->cpp_plan.spectrum_layout();
   return static_cast<int>(plan->cpp_plan.zconvolve_no_accu(
-      plan->cpp_plan.bind_spectrum(dft_a),
-      plan->cpp_plan.bind_spectrum(dft_b),
-      plan->cpp_plan.bind_spectrum(out),
-      scale));
+      {dft_a, tag}, {dft_b, tag}, {out, tag}, scale));
 }
 
 int hwymypffft_reorder_f64(const hwymypffft_plan_f64* plan,

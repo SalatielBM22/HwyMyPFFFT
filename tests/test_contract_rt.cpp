@@ -486,7 +486,7 @@ bool test_zconvolve_block0_and_aliasing() {
   using hwymypffft::Status;
   using hwymypffft::TransformKind;
 
-  for (const std::size_t n : {std::size_t{64}, std::size_t{256}}) {
+  for (const std::size_t n : {std::size_t{32}, std::size_t{64}, std::size_t{96}, std::size_t{256}}) {
     Plan<T> plan;
     if (!check(Plan<T>::try_create(n, TransformKind::kReal, plan) == Status::kOk,
                "block0 test plan")) {
@@ -656,6 +656,113 @@ bool test_zconvolve_block0_and_aliasing() {
                  "Nyquist isolated from DC NaN/Inf")) {
         return false;
       }
+    }
+  }
+
+  // Complex convolution covering KB=2 without tail (even block counts: N=16, 48, 64),
+  // full scalar reference parity, and aliasing (out == a, out == b, out == a == b).
+  for (const std::size_t n : {std::size_t{16}, std::size_t{48}, std::size_t{64}}) {
+    Plan<T> plan;
+    if (!check(Plan<T>::try_create(n, TransformKind::kComplex, plan) == Status::kOk,
+               "complex zconvolve plan")) {
+      return false;
+    }
+    const std::size_t lanes = plan.simd_lanes();
+    const std::size_t total = 2u * n;
+    const T scale = T(0.25);
+
+    std::vector<T> a(total), b(total), init_out(total);
+    for (std::size_t i = 0; i < total; ++i) {
+      a[i] = static_cast<T>(0.5 * static_cast<double>((i % 13u)) - 2.5);
+      b[i] = static_cast<T>(0.25 * static_cast<double>((i % 9u)) - 1.0);
+      init_out[i] = static_cast<T>(0.125 * static_cast<double>((i % 7u)) - 0.375);
+    }
+
+    std::vector<T> ref_acc = init_out;
+    std::vector<T> ref_noacc(total, T{0});
+    if (!check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                         plan.bind_spectrum(ref_acc.data()), scale) == Status::kOk &&
+                   plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                          plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                          plan.bind_spectrum(ref_noacc.data()), scale) ==
+                       Status::kOk,
+               "complex zconvolve reference status")) {
+      return false;
+    }
+
+    const double tol = std::is_same_v<T, float> ? 1e-5 : 1e-12;
+    const std::size_t block_stride = 2u * lanes;
+    for (std::size_t base = 0; base + block_stride <= total; base += block_stride) {
+      for (std::size_t lane = 0; lane < lanes; ++lane) {
+        const double ar = a[base + lane], ai = a[base + lanes + lane];
+        const double br = b[base + lane], bi = b[base + lanes + lane];
+        const double pr = (ar * br - ai * bi) * static_cast<double>(scale);
+        const double pi = (ar * bi + ai * br) * static_cast<double>(scale);
+        if (!check(std::abs(static_cast<double>(ref_noacc[base + lane]) - pr) <= tol &&
+                       std::abs(static_cast<double>(ref_noacc[base + lanes + lane]) - pi) <= tol &&
+                       std::abs(static_cast<double>(ref_acc[base + lane]) -
+                                (static_cast<double>(init_out[base + lane]) + pr)) <= tol &&
+                       std::abs(static_cast<double>(ref_acc[base + lanes + lane]) -
+                                (static_cast<double>(init_out[base + lanes + lane]) + pi)) <= tol,
+                   "complex zconvolve scalar parity")) {
+          return false;
+        }
+      }
+    }
+
+    std::vector<T> no_a = a, no_b = b, no_ab = a, ref_self_no(total, T{0});
+    std::vector<T> acc_a = a, ref_acc_a = a, acc_b = b, ref_acc_b = b, acc_ab = a, ref_acc_ab = a;
+    if (!check(plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(no_a.data())),
+                                      plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                      plan.bind_spectrum(no_a.data()), scale) == Status::kOk &&
+                   no_a == ref_noacc,
+               "complex zconvolve_no_accu aliasing out == a") ||
+        !check(plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                      plan.bind_spectrum(static_cast<const T*>(no_b.data())),
+                                      plan.bind_spectrum(no_b.data()), scale) == Status::kOk &&
+                   no_b == ref_noacc,
+               "complex zconvolve_no_accu aliasing out == b") ||
+        !check(plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                      plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                      plan.bind_spectrum(ref_self_no.data()), scale) ==
+                       Status::kOk &&
+                   plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(no_ab.data())),
+                                          plan.bind_spectrum(static_cast<const T*>(no_ab.data())),
+                                          plan.bind_spectrum(no_ab.data()), scale) == Status::kOk &&
+                   no_ab == ref_self_no,
+               "complex zconvolve_no_accu aliasing out == a == b") ||
+        !check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                         plan.bind_spectrum(ref_acc_a.data()), scale) ==
+                       Status::kOk &&
+                   plan.zconvolve_accumulate(
+                       plan.bind_spectrum(static_cast<const T*>(acc_a.data())),
+                       plan.bind_spectrum(static_cast<const T*>(b.data())),
+                       plan.bind_spectrum(acc_a.data()), scale) == Status::kOk &&
+                   acc_a == ref_acc_a,
+               "complex zconvolve_accumulate aliasing out == a") ||
+        !check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                         plan.bind_spectrum(ref_acc_b.data()), scale) ==
+                       Status::kOk &&
+                   plan.zconvolve_accumulate(
+                       plan.bind_spectrum(static_cast<const T*>(a.data())),
+                       plan.bind_spectrum(static_cast<const T*>(acc_b.data())),
+                       plan.bind_spectrum(acc_b.data()), scale) == Status::kOk &&
+                   acc_b == ref_acc_b,
+               "complex zconvolve_accumulate aliasing out == b") ||
+        !check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(ref_acc_ab.data()), scale) ==
+                       Status::kOk &&
+                   plan.zconvolve_accumulate(
+                       plan.bind_spectrum(static_cast<const T*>(acc_ab.data())),
+                       plan.bind_spectrum(static_cast<const T*>(acc_ab.data())),
+                       plan.bind_spectrum(acc_ab.data()), scale) == Status::kOk &&
+                   acc_ab == ref_acc_ab,
+               "complex zconvolve_accumulate aliasing out == a == b")) {
+      return false;
     }
   }
   return true;

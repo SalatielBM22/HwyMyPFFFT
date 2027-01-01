@@ -23,6 +23,17 @@ namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
 
+// Unroll two blocks per iteration only on 32-vector-register ISAs (AArch64
+// NEON/SVE and x86-64 AVX-512+). Keeping 16-register x86-64 (AVX2/SSE*) at
+// one block avoids register pressure and preserves zero-spill AVX2 codegen.
+constexpr bool kConvolveUnroll2 =
+#if (HWY_ARCH_X86_64 && HWY_TARGET <= HWY_AVX3) || \
+    (HWY_ARCH_ARM_A64 && HWY_TARGET != HWY_SCALAR && HWY_TARGET != HWY_EMU128)
+    true;
+#else
+    false;
+#endif
+
 // Unordered AoSoA layout: blocks of [lanes real | lanes imag].
 // For real transforms with lanes >= 2, lane 0 of block 0 holds real DC (a[0])
 // and real Nyquist (a[lanes]), which multiply independently as real scalars.
@@ -78,18 +89,60 @@ HWY_INLINE void ZConvolveAccumulateKernel(D d,
     idx = block_stride;
   }
 
-  for (; idx + block_stride <= total_scalars; idx += block_stride) {
-    const auto ar = hn::LoadU(d, a + idx);
-    const auto ai = hn::LoadU(d, a + idx + lanes);
-    const auto br = hn::LoadU(d, b + idx);
-    const auto bi = hn::LoadU(d, b + idx + lanes);
-    auto acc_r = hn::LoadU(d, out + idx);
-    auto acc_i = hn::LoadU(d, out + idx + lanes);
+  if constexpr (kConvolveUnroll2) {
+    const std::size_t two_blocks = 2u * block_stride;
+    for (; idx + two_blocks <= total_scalars; idx += two_blocks) {
+      // Load both disjoint blocks before any stores so potential out == a/b
+      // aliasing does not serialize the two blocks.
+      const auto ar0 = hn::LoadU(d, a + idx);
+      const auto ai0 = hn::LoadU(d, a + idx + lanes);
+      const auto br0 = hn::LoadU(d, b + idx);
+      const auto bi0 = hn::LoadU(d, b + idx + lanes);
+      auto acc_r0 = hn::LoadU(d, out + idx);
+      auto acc_i0 = hn::LoadU(d, out + idx + lanes);
 
-    ComplexMulAccScaled(d, ar, ai, br, bi, vscale, acc_r, acc_i);
+      const auto ar1 = hn::LoadU(d, a + idx + block_stride);
+      const auto ai1 = hn::LoadU(d, a + idx + block_stride + lanes);
+      const auto br1 = hn::LoadU(d, b + idx + block_stride);
+      const auto bi1 = hn::LoadU(d, b + idx + block_stride + lanes);
+      auto acc_r1 = hn::LoadU(d, out + idx + block_stride);
+      auto acc_i1 = hn::LoadU(d, out + idx + block_stride + lanes);
 
-    hn::StoreU(acc_r, d, out + idx);
-    hn::StoreU(acc_i, d, out + idx + lanes);
+      ComplexMulAccScaled(d, ar0, ai0, br0, bi0, vscale, acc_r0, acc_i0);
+      ComplexMulAccScaled(d, ar1, ai1, br1, bi1, vscale, acc_r1, acc_i1);
+
+      hn::StoreU(acc_r0, d, out + idx);
+      hn::StoreU(acc_i0, d, out + idx + lanes);
+      hn::StoreU(acc_r1, d, out + idx + block_stride);
+      hn::StoreU(acc_i1, d, out + idx + block_stride + lanes);
+    }
+    if (idx + block_stride <= total_scalars) {
+      const auto ar = hn::LoadU(d, a + idx);
+      const auto ai = hn::LoadU(d, a + idx + lanes);
+      const auto br = hn::LoadU(d, b + idx);
+      const auto bi = hn::LoadU(d, b + idx + lanes);
+      auto acc_r = hn::LoadU(d, out + idx);
+      auto acc_i = hn::LoadU(d, out + idx + lanes);
+
+      ComplexMulAccScaled(d, ar, ai, br, bi, vscale, acc_r, acc_i);
+
+      hn::StoreU(acc_r, d, out + idx);
+      hn::StoreU(acc_i, d, out + idx + lanes);
+    }
+  } else {
+    for (; idx + block_stride <= total_scalars; idx += block_stride) {
+      const auto ar = hn::LoadU(d, a + idx);
+      const auto ai = hn::LoadU(d, a + idx + lanes);
+      const auto br = hn::LoadU(d, b + idx);
+      const auto bi = hn::LoadU(d, b + idx + lanes);
+      auto acc_r = hn::LoadU(d, out + idx);
+      auto acc_i = hn::LoadU(d, out + idx + lanes);
+
+      ComplexMulAccScaled(d, ar, ai, br, bi, vscale, acc_r, acc_i);
+
+      hn::StoreU(acc_r, d, out + idx);
+      hn::StoreU(acc_i, d, out + idx + lanes);
+    }
   }
 }
 
@@ -137,18 +190,56 @@ HWY_INLINE void ZConvolveNoAccuKernel(D d,
     idx = block_stride;
   }
 
-  for (; idx + block_stride <= total_scalars; idx += block_stride) {
-    const auto ar = hn::LoadU(d, a + idx);
-    const auto ai = hn::LoadU(d, a + idx + lanes);
-    const auto br = hn::LoadU(d, b + idx);
-    const auto bi = hn::LoadU(d, b + idx + lanes);
+  if constexpr (kConvolveUnroll2) {
+    const std::size_t two_blocks = 2u * block_stride;
+    for (; idx + two_blocks <= total_scalars; idx += two_blocks) {
+      const auto ar0 = hn::LoadU(d, a + idx);
+      const auto ai0 = hn::LoadU(d, a + idx + lanes);
+      const auto br0 = hn::LoadU(d, b + idx);
+      const auto bi0 = hn::LoadU(d, b + idx + lanes);
 
-    hn::VFromD<D> out_r;
-    hn::VFromD<D> out_i;
-    ComplexMulScaled(d, ar, ai, br, bi, vscale, out_r, out_i);
+      const auto ar1 = hn::LoadU(d, a + idx + block_stride);
+      const auto ai1 = hn::LoadU(d, a + idx + block_stride + lanes);
+      const auto br1 = hn::LoadU(d, b + idx + block_stride);
+      const auto bi1 = hn::LoadU(d, b + idx + block_stride + lanes);
 
-    hn::StoreU(out_r, d, out + idx);
-    hn::StoreU(out_i, d, out + idx + lanes);
+      hn::VFromD<D> out_r0, out_i0;
+      hn::VFromD<D> out_r1, out_i1;
+      ComplexMulScaled(d, ar0, ai0, br0, bi0, vscale, out_r0, out_i0);
+      ComplexMulScaled(d, ar1, ai1, br1, bi1, vscale, out_r1, out_i1);
+
+      hn::StoreU(out_r0, d, out + idx);
+      hn::StoreU(out_i0, d, out + idx + lanes);
+      hn::StoreU(out_r1, d, out + idx + block_stride);
+      hn::StoreU(out_i1, d, out + idx + block_stride + lanes);
+    }
+    if (idx + block_stride <= total_scalars) {
+      const auto ar = hn::LoadU(d, a + idx);
+      const auto ai = hn::LoadU(d, a + idx + lanes);
+      const auto br = hn::LoadU(d, b + idx);
+      const auto bi = hn::LoadU(d, b + idx + lanes);
+
+      hn::VFromD<D> out_r;
+      hn::VFromD<D> out_i;
+      ComplexMulScaled(d, ar, ai, br, bi, vscale, out_r, out_i);
+
+      hn::StoreU(out_r, d, out + idx);
+      hn::StoreU(out_i, d, out + idx + lanes);
+    }
+  } else {
+    for (; idx + block_stride <= total_scalars; idx += block_stride) {
+      const auto ar = hn::LoadU(d, a + idx);
+      const auto ai = hn::LoadU(d, a + idx + lanes);
+      const auto br = hn::LoadU(d, b + idx);
+      const auto bi = hn::LoadU(d, b + idx + lanes);
+
+      hn::VFromD<D> out_r;
+      hn::VFromD<D> out_i;
+      ComplexMulScaled(d, ar, ai, br, bi, vscale, out_r, out_i);
+
+      hn::StoreU(out_r, d, out + idx);
+      hn::StoreU(out_i, d, out + idx + lanes);
+    }
   }
 }
 
