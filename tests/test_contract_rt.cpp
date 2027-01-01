@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <string>
 #include <vector>
@@ -442,10 +443,231 @@ bool test_plan_keeps_creation_target() {
   return true;
 }
 
+bool test_spectrum_tag_packing() {
+  using hwymypffft::SpectrumLayoutTag;
+  const SpectrumLayoutTag empty{};
+  if (!check(empty.packed == 0u && empty.size_n() == 0u && empty.simd_lanes() == 0u &&
+                 !empty.is_real(),
+             "default SpectrumLayoutTag is zero sentinel")) {
+    return false;
+  }
+  const SpectrumLayoutTag t_real(hwymypffft::kMaxTransformSize, 16u, true);
+  const SpectrumLayoutTag t_cplx(64u, 4u, false);
+  if (!check(t_real.size_n() == hwymypffft::kMaxTransformSize && t_real.simd_lanes() == 16u &&
+                 t_real.is_real(),
+             "SpectrumLayoutTag real round-trip") ||
+      !check(t_cplx.size_n() == 64u && t_cplx.simd_lanes() == 4u && !t_cplx.is_real(),
+             "SpectrumLayoutTag complex round-trip") ||
+      !check(t_real != t_cplx && t_real == SpectrumLayoutTag(hwymypffft::kMaxTransformSize, 16u, true),
+             "SpectrumLayoutTag equality")) {
+    return false;
+  }
+  // Out-of-range lane count (and size on 64-bit) collapses to the invalid zero sentinel.
+  const SpectrumLayoutTag bad_lanes(64u, static_cast<std::size_t>(SpectrumLayoutTag::kMaxSimdLanes) + 1u,
+                                    true);
+  if (!check(bad_lanes.packed == 0u, "SpectrumLayoutTag overflow lanes -> sentinel")) {
+    return false;
+  }
+  if constexpr (sizeof(std::size_t) >= 8u) {
+    const SpectrumLayoutTag bad_n(static_cast<std::size_t>(SpectrumLayoutTag::kMaxSizeN) + 1u, 4u,
+                                  true);
+    if (!check(bad_n.packed == 0u, "SpectrumLayoutTag overflow size_n -> sentinel")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Verify block-0 DC/Nyquist isolation (no NaN/Inf cross-lane leakage), complex
+// lanes 1..lanes-1 in block 0, and aliasing (out == a, out == b, out == a == b).
+template <typename T>
+bool test_zconvolve_block0_and_aliasing() {
+  using hwymypffft::Plan;
+  using hwymypffft::Status;
+  using hwymypffft::TransformKind;
+
+  for (const std::size_t n : {std::size_t{64}, std::size_t{256}}) {
+    Plan<T> plan;
+    if (!check(Plan<T>::try_create(n, TransformKind::kReal, plan) == Status::kOk,
+               "block0 test plan")) {
+      return false;
+    }
+    const std::size_t lanes = plan.simd_lanes();
+    const std::size_t nyq_idx = (lanes == 1u) ? (n - 1u) : lanes;
+    const T scale = T(0.25);
+
+    std::vector<T> a(n), b(n), init_out(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      a[i] = static_cast<T>(0.5 * static_cast<double>((i % 11u)) - 2.0);
+      b[i] = static_cast<T>(0.25 * static_cast<double>((i % 7u)) - 0.75);
+      init_out[i] = static_cast<T>(0.125 * static_cast<double>((i % 5u)) - 0.25);
+    }
+
+    // Reference out-of-place accumulate and no_accu.
+    std::vector<T> ref_acc = init_out;
+    std::vector<T> ref_noacc(n, T{0});
+    if (!check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                         plan.bind_spectrum(ref_acc.data()), scale) == Status::kOk &&
+                   plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                          plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                          plan.bind_spectrum(ref_noacc.data()), scale) ==
+                       Status::kOk,
+               "zconvolve reference status")) {
+      return false;
+    }
+
+    // Check DC, Nyquist, and block-0 complex lanes against exact scalar math.
+    const double tol = std::is_same_v<T, float> ? 1e-5 : 1e-12;
+    const double exp_dc_no = static_cast<double>(a[0]) * static_cast<double>(b[0]) * static_cast<double>(scale);
+    const double exp_nyq_no =
+        static_cast<double>(a[nyq_idx]) * static_cast<double>(b[nyq_idx]) * static_cast<double>(scale);
+    if (!check(std::abs(static_cast<double>(ref_noacc[0]) - exp_dc_no) <= tol &&
+                   std::abs(static_cast<double>(ref_noacc[nyq_idx]) - exp_nyq_no) <= tol &&
+                   std::abs(static_cast<double>(ref_acc[0]) -
+                            (static_cast<double>(init_out[0]) + exp_dc_no)) <= tol &&
+                   std::abs(static_cast<double>(ref_acc[nyq_idx]) -
+                            (static_cast<double>(init_out[nyq_idx]) + exp_nyq_no)) <= tol,
+               "block0 DC/Nyquist numerical check")) {
+      return false;
+    }
+    if (lanes >= 2u) {
+      for (std::size_t lane = 1u; lane < lanes; ++lane) {
+        const double ar = a[lane], ai = a[lanes + lane];
+        const double br = b[lane], bi = b[lanes + lane];
+        const double pr = (ar * br - ai * bi) * static_cast<double>(scale);
+        const double pi = (ar * bi + ai * br) * static_cast<double>(scale);
+        if (!check(std::abs(static_cast<double>(ref_noacc[lane]) - pr) <= tol &&
+                       std::abs(static_cast<double>(ref_noacc[lanes + lane]) - pi) <= tol &&
+                       std::abs(static_cast<double>(ref_acc[lane]) -
+                                (static_cast<double>(init_out[lane]) + pr)) <= tol &&
+                       std::abs(static_cast<double>(ref_acc[lanes + lane]) -
+                                (static_cast<double>(init_out[lanes + lane]) + pi)) <= tol,
+                   "block0 complex lanes 1..W-1 check")) {
+          return false;
+        }
+      }
+    }
+
+    // Aliasing: out == a, out == b, out == a == b for both accumulate and no_accu.
+    std::vector<T> out_eq_a = a;
+    std::vector<T> out_eq_b = b;
+    std::vector<T> out_eq_ab = a;
+    std::vector<T> ref_self_noacc(n, T{0});
+    if (!check(plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(out_eq_a.data())),
+                                      plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                      plan.bind_spectrum(out_eq_a.data()), scale) == Status::kOk &&
+                   out_eq_a == ref_noacc,
+               "zconvolve_no_accu aliasing out == a") ||
+        !check(plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                      plan.bind_spectrum(static_cast<const T*>(out_eq_b.data())),
+                                      plan.bind_spectrum(out_eq_b.data()), scale) == Status::kOk &&
+                   out_eq_b == ref_noacc,
+               "zconvolve_no_accu aliasing out == b") ||
+        !check(plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                      plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                      plan.bind_spectrum(ref_self_noacc.data()), scale) ==
+                       Status::kOk &&
+                   plan.zconvolve_no_accu(
+                       plan.bind_spectrum(static_cast<const T*>(out_eq_ab.data())),
+                       plan.bind_spectrum(static_cast<const T*>(out_eq_ab.data())),
+                       plan.bind_spectrum(out_eq_ab.data()), scale) == Status::kOk &&
+                   out_eq_ab == ref_self_noacc,
+               "zconvolve_no_accu aliasing out == a == b")) {
+      return false;
+    }
+
+    std::vector<T> acc_eq_a = a, ref_acc_a = a;
+    std::vector<T> acc_eq_b = b, ref_acc_b = b;
+    std::vector<T> acc_eq_ab = a, ref_acc_ab = a;
+    if (!check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                         plan.bind_spectrum(ref_acc_a.data()), scale) ==
+                       Status::kOk &&
+                   plan.zconvolve_accumulate(
+                       plan.bind_spectrum(static_cast<const T*>(acc_eq_a.data())),
+                       plan.bind_spectrum(static_cast<const T*>(b.data())),
+                       plan.bind_spectrum(acc_eq_a.data()), scale) == Status::kOk &&
+                   acc_eq_a == ref_acc_a,
+               "zconvolve_accumulate aliasing out == a") ||
+        !check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(static_cast<const T*>(b.data())),
+                                         plan.bind_spectrum(ref_acc_b.data()), scale) ==
+                       Status::kOk &&
+                   plan.zconvolve_accumulate(
+                       plan.bind_spectrum(static_cast<const T*>(a.data())),
+                       plan.bind_spectrum(static_cast<const T*>(acc_eq_b.data())),
+                       plan.bind_spectrum(acc_eq_b.data()), scale) == Status::kOk &&
+                   acc_eq_b == ref_acc_b,
+               "zconvolve_accumulate aliasing out == b") ||
+        !check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(static_cast<const T*>(a.data())),
+                                         plan.bind_spectrum(ref_acc_ab.data()), scale) ==
+                       Status::kOk &&
+                   plan.zconvolve_accumulate(
+                       plan.bind_spectrum(static_cast<const T*>(acc_eq_ab.data())),
+                       plan.bind_spectrum(static_cast<const T*>(acc_eq_ab.data())),
+                       plan.bind_spectrum(acc_eq_ab.data()), scale) == Status::kOk &&
+                   acc_eq_ab == ref_acc_ab,
+               "zconvolve_accumulate aliasing out == a == b")) {
+      return false;
+    }
+
+    // NaN/Inf isolation between DC and Nyquist in block 0 (must not leak across).
+    const T nan_val = std::numeric_limits<T>::quiet_NaN();
+    const T inf_val = std::numeric_limits<T>::infinity();
+    for (const T poison : {nan_val, inf_val}) {
+      std::vector<T> pa = a, pb = b;
+      pa[nyq_idx] = poison;
+      pb[nyq_idx] = poison;
+      std::vector<T> o_acc = init_out, o_noacc(n, T{0});
+      if (!check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(pa.data())),
+                                           plan.bind_spectrum(static_cast<const T*>(pb.data())),
+                                           plan.bind_spectrum(o_acc.data()), scale) == Status::kOk &&
+                     plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(pa.data())),
+                                            plan.bind_spectrum(static_cast<const T*>(pb.data())),
+                                            plan.bind_spectrum(o_noacc.data()), scale) ==
+                         Status::kOk &&
+                     std::isfinite(o_acc[0]) && std::isfinite(o_noacc[0]) &&
+                     std::abs(static_cast<double>(o_noacc[0]) - exp_dc_no) <= tol &&
+                     std::abs(static_cast<double>(o_acc[0]) -
+                              (static_cast<double>(init_out[0]) + exp_dc_no)) <= tol,
+                 "DC isolated from Nyquist NaN/Inf")) {
+        return false;
+      }
+
+      pa = a;
+      pb = b;
+      pa[0] = poison;
+      pb[0] = poison;
+      o_acc = init_out;
+      std::fill(o_noacc.begin(), o_noacc.end(), T{0});
+      if (!check(plan.zconvolve_accumulate(plan.bind_spectrum(static_cast<const T*>(pa.data())),
+                                           plan.bind_spectrum(static_cast<const T*>(pb.data())),
+                                           plan.bind_spectrum(o_acc.data()), scale) == Status::kOk &&
+                     plan.zconvolve_no_accu(plan.bind_spectrum(static_cast<const T*>(pa.data())),
+                                            plan.bind_spectrum(static_cast<const T*>(pb.data())),
+                                            plan.bind_spectrum(o_noacc.data()), scale) ==
+                         Status::kOk &&
+                     std::isfinite(o_acc[nyq_idx]) && std::isfinite(o_noacc[nyq_idx]) &&
+                     std::abs(static_cast<double>(o_noacc[nyq_idx]) - exp_nyq_no) <= tol &&
+                     std::abs(static_cast<double>(o_acc[nyq_idx]) -
+                              (static_cast<double>(init_out[nyq_idx]) + exp_nyq_no)) <= tol,
+                 "Nyquist isolated from DC NaN/Inf")) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 int main() {
   if (!test_error_contracts() ||
+      !test_spectrum_tag_packing() ||
+      !test_zconvolve_block0_and_aliasing<float>() ||
+      !test_zconvolve_block0_and_aliasing<double>() ||
       !test_null_spectrum_data<float>() ||
       !test_null_spectrum_data<double>() ||
       !test_error_precedence<float>() ||
