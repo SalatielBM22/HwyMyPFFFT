@@ -19,8 +19,8 @@ Upstream's time divided by this library's, so **above 1.00 this library is faste
 <!-- BENCH_SYNC:START -->
 | Machine | Target | float real | float complex | float convolution | double real | double complex |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| CI arm64 · Neoverse-N2 | `NEON_BF16` | **1.01** | **1.07** | **1.01** | 0.95 | 0.99 |
-| CI x86-64 · AMD EPYC 7763 64-Core Processor | `AVX2` | **1.27** | **1.26** | **1.33** | 0.84 | 0.96 |
+| CI arm64 · Neoverse-V3 | `NEON_BF16` | 0.98 | **1.08** | **1.02** | 0.93 | **1.07** |
+| CI x86-64 · Intel(R) Xeon(R) 6975P-C | `AVX3_SPR` | **1.21** | **1.30** | **1.43** | **1.10** | **1.15** |
 | Cortex-A78 | `NEON` | 0.92 | 0.88 | 0.97 | 0.87 | 0.88 |
 <!-- BENCH_SYNC:END -->
 

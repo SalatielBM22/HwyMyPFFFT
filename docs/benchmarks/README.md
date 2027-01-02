@@ -5,43 +5,43 @@ Every ratio here is **upstream PFFFT's median time divided by this library's**: 
 ## Results
 
 <!-- BENCH_SYNC:START -->
-### CI arm64 · Neoverse-N2
+### CI arm64 · Neoverse-V3
 
-Commit `9ae5a92`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53277309726](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53277309726).
+Commit `b51699e`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53344943719](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53344943719).
 Files: [results.csv](ci/arm64/results.csv) · [manifest.json](ci/arm64/manifest.json) · [summary.md](ci/arm64/summary.md)
 
 Dispatch target `NEON_BF16`, geometric mean (lowest to highest) over all sizes:
 
 |  | float real | float complex | float convolution | double real | double complex |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| ratio | **1.01** (0.90–1.06) | **1.07** (0.97–1.13) | **1.01** (0.98–1.04) | 0.95 (0.89–1.02) | 0.99 (0.93–1.01) |
+| ratio | 0.98 (0.95–1.01) | **1.08** (1.04–1.11) | **1.02** (0.99–1.08) | 0.93 (0.89–0.99) | **1.07** (0.99–1.25) |
 
-A/A noise: median 0.25%, worst cell 3.3%.
+A/A noise: median 0.07%, worst cell 2.0%.
 
-![Throughput: CI arm64 · Neoverse-N2](ci/arm64/throughput.png)
+![Throughput: CI arm64 · Neoverse-V3](ci/arm64/throughput.png)
 
-![Speed relative to PFFFT: CI arm64 · Neoverse-N2](ci/arm64/speedup.png)
+![Speed relative to PFFFT: CI arm64 · Neoverse-V3](ci/arm64/speedup.png)
 
-![Every SIMD target: CI arm64 · Neoverse-N2](ci/arm64/targets.png)
+![Every SIMD target: CI arm64 · Neoverse-V3](ci/arm64/targets.png)
 
-### CI x86-64 · AMD EPYC 7763 64-Core Processor
+### CI x86-64 · Intel(R) Xeon(R) 6975P-C
 
-Commit `9ae5a92`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53277309726](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53277309726).
+Commit `b51699e`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53344943719](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53344943719).
 Files: [results.csv](ci/x86-64/results.csv) · [manifest.json](ci/x86-64/manifest.json) · [summary.md](ci/x86-64/summary.md)
 
-Dispatch target `AVX2`, geometric mean (lowest to highest) over all sizes:
+Dispatch target `AVX3_SPR`, geometric mean (lowest to highest) over all sizes:
 
 |  | float real | float complex | float convolution | double real | double complex |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| ratio | **1.27** (0.88–1.52) | **1.26** (1.05–1.45) | **1.33** (1.00–2.39) | 0.84 (0.79–0.90) | 0.96 (0.72–1.23) |
+| ratio | **1.21** (0.97–1.60) | **1.30** (1.06–1.81) | **1.43** (0.93–2.38) | **1.10** (0.93–1.48) | **1.15** (0.99–1.63) |
 
-A/A noise: median 1.06%, worst cell 19.2%.
+A/A noise: median 0.88%, worst cell 12.9%.
 
-![Throughput: CI x86-64 · AMD EPYC 7763 64-Core Processor](ci/x86-64/throughput.png)
+![Throughput: CI x86-64 · Intel(R) Xeon(R) 6975P-C](ci/x86-64/throughput.png)
 
-![Speed relative to PFFFT: CI x86-64 · AMD EPYC 7763 64-Core Processor](ci/x86-64/speedup.png)
+![Speed relative to PFFFT: CI x86-64 · Intel(R) Xeon(R) 6975P-C](ci/x86-64/speedup.png)
 
-![Every SIMD target: CI x86-64 · AMD EPYC 7763 64-Core Processor](ci/x86-64/targets.png)
+![Every SIMD target: CI x86-64 · Intel(R) Xeon(R) 6975P-C](ci/x86-64/targets.png)
 
 ### Cortex-A78
 
