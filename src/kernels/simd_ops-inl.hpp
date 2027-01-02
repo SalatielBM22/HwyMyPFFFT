@@ -54,10 +54,11 @@ HWY_INLINE void VStore(V v, D d, T* ptr, std::size_t vec_idx) noexcept {
 // (4 doubles = two 128-bit halves): pure Highway InterleaveLower/InterleaveUpper
 // + 128-bit LowerHalf/UpperHalf/Combine avoid vperm2f128/vinsertf128/vpermpd
 // cross-lane shuffles while staying bit-for-bit identical and unaligned-safe.
+// Preprocessor guard skips name lookup of non-scalar ops under HWY_SCALAR.
 template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
 HWY_INLINE void StoreInterleaved2Fast(V re, V im, D d, T* HWY_RESTRICT dst) noexcept {
-  if constexpr (HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE &&
-                sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4 && HWY_ARCH_X86) {
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE && HWY_ARCH_X86
+  if constexpr (sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4) {
     const hn::Half<D> dh;
     const V lo = hn::InterleaveLower(d, re, im);  // [re0, im0 | re2, im2]
     const V hi = hn::InterleaveUpper(d, re, im);  // [re1, im1 | re3, im3]
@@ -65,15 +66,16 @@ HWY_INLINE void StoreInterleaved2Fast(V re, V im, D d, T* HWY_RESTRICT dst) noex
     hn::StoreU(hn::LowerHalf(dh, hi), dh, dst + 2u);
     hn::StoreU(hn::UpperHalf(dh, lo), dh, dst + 4u);
     hn::StoreU(hn::UpperHalf(dh, hi), dh, dst + 6u);
-  } else {
-    hn::StoreInterleaved2(re, im, d, dst);
+    return;
   }
+#endif
+  hn::StoreInterleaved2(re, im, d, dst);
 }
 
 template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
 HWY_INLINE void StoreInterleaved2RevFast(V re, V im, D d, T* HWY_RESTRICT dst) noexcept {
-  if constexpr (HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE &&
-                sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4 && HWY_ARCH_X86) {
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE && HWY_ARCH_X86
+  if constexpr (sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4) {
     const hn::Half<D> dh;
     const V lo = hn::InterleaveLower(d, re, im);  // [re0, im0 | re2, im2]
     const V hi = hn::InterleaveUpper(d, re, im);  // [re1, im1 | re3, im3]
@@ -81,39 +83,42 @@ HWY_INLINE void StoreInterleaved2RevFast(V re, V im, D d, T* HWY_RESTRICT dst) n
     hn::StoreU(hn::UpperHalf(dh, lo), dh, dst + 2u);
     hn::StoreU(hn::LowerHalf(dh, hi), dh, dst + 4u);
     hn::StoreU(hn::LowerHalf(dh, lo), dh, dst + 6u);
-  } else {
-    hn::StoreInterleaved2(hn::Reverse(d, re), hn::Reverse(d, im), d, dst);
+    return;
   }
+#endif
+  hn::StoreInterleaved2(hn::Reverse(d, re), hn::Reverse(d, im), d, dst);
 }
 
 template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
 HWY_INLINE void LoadInterleaved2Fast(D d, const T* HWY_RESTRICT src, V& re, V& im) noexcept {
-  if constexpr (HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE &&
-                sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4 && HWY_ARCH_X86) {
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE && HWY_ARCH_X86
+  if constexpr (sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4) {
     const hn::Half<D> dh;
     const V lo = hn::Combine(d, hn::LoadU(dh, src + 4u), hn::LoadU(dh, src));
     const V hi = hn::Combine(d, hn::LoadU(dh, src + 6u), hn::LoadU(dh, src + 2u));
     re = hn::InterleaveLower(d, lo, hi);
     im = hn::InterleaveUpper(d, lo, hi);
-  } else {
-    hn::LoadInterleaved2(d, src, re, im);
+    return;
   }
+#endif
+  hn::LoadInterleaved2(d, src, re, im);
 }
 
 template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
 HWY_INLINE void LoadInterleaved2RevFast(D d, const T* HWY_RESTRICT src, V& re, V& im) noexcept {
-  if constexpr (HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE &&
-                sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4 && HWY_ARCH_X86) {
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE && HWY_ARCH_X86
+  if constexpr (sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4) {
     const hn::Half<D> dh;
     const V lo = hn::Combine(d, hn::LoadU(dh, src + 2u), hn::LoadU(dh, src + 6u));
     const V hi = hn::Combine(d, hn::LoadU(dh, src), hn::LoadU(dh, src + 4u));
     re = hn::InterleaveLower(d, lo, hi);
     im = hn::InterleaveUpper(d, lo, hi);
-  } else {
-    hn::LoadInterleaved2(d, src, re, im);
-    re = hn::Reverse(d, re);
-    im = hn::Reverse(d, im);
+    return;
   }
+#endif
+  hn::LoadInterleaved2(d, src, re, im);
+  re = hn::Reverse(d, re);
+  im = hn::Reverse(d, im);
 }
 
 // The (re, im) vectors i and i + 1 of a pass's input or output. With kPairs they
