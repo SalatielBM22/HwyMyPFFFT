@@ -347,14 +347,24 @@ constexpr std::size_t SplitThreshold(std::size_t array_bytes, bool real) noexcep
   return splits ? kSplitAboveBytes : static_cast<std::size_t>(-1);
 }
 
-// How many times a long complex transform is split into blocks: while a block
-// takes more than split_bytes and still has more than two passes ahead of it.
+// Cap composed split leaf blocks to avoid multi-stream L2 set aliasing and
+// L1 dTLB thrash in CplxFinalizeSplit* and SplitReal*Composed (e.g. 16 MiB
+// f64 complex splitting into 64 x 256 KiB blocks at 3 levels instead of
+// 16 x 1 MiB blocks at 2 levels, or 5 x 5 = 25 blocks).
+inline constexpr std::size_t kMaxSplitLeaves = 24u;
+
+// How many times a long transform is split into blocks: while a block takes
+// more than split_bytes, has more than two passes ahead of it, and does not
+// exceed kMaxSplitLeaves leaf blocks.
 inline std::size_t SplitLevels(std::size_t block_bytes,
                                std::size_t nf,
                                const PassGeom* passes,
                                std::size_t split_bytes) noexcept {
   std::size_t levels = 0;
-  while (levels + 2u < nf && block_bytes > split_bytes) {
+  std::size_t leaves = 1;
+  while (levels + 2u < nf && block_bytes > split_bytes &&
+         leaves * passes[levels].ip <= kMaxSplitLeaves) {
+    leaves *= passes[levels].ip;
     block_bytes /= passes[levels].ip;
     ++levels;
   }

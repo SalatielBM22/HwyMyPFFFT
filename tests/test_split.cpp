@@ -244,6 +244,10 @@ bool policy_holds() {
   hwymypffft::detail::PassGeom passes[4] = {{4, 1, 16, 0}, {4, 4, 4, 0}, {4, 16, 1, 0}, {}};
   hwymypffft::detail::PassGeom longer[5] = {{4, 1, 64, 0}, {4, 4, 16, 0}, {4, 16, 4, 0},
                                             {4, 64, 1, 0}, {}};
+  hwymypffft::detail::PassGeom passes5[5] = {{4, 1, 256, 0}, {4, 4, 64, 0}, {4, 16, 16, 0},
+                                             {4, 64, 4, 0}, {4, 256, 1, 0}};
+  hwymypffft::detail::PassGeom fives[4] = {{5, 1, 125, 0}, {5, 5, 25, 0}, {5, 25, 5, 0},
+                                           {5, 125, 1, 0}};
   using hwymypffft::detail::kRealSplitAboveBytes;
   const bool ok = SplitThreshold(kMiB / 2, false) == kNever &&
                   SplitThreshold(kMiB, false) == kMiB / 2 &&
@@ -257,8 +261,10 @@ bool policy_holds() {
                   hwymypffft::detail::SplitLevels(8 * kMiB, 2, passes, kMiB / 2) == 0u &&
                   hwymypffft::detail::SplitLevels(kMiB / 2, 3, passes, kMiB / 2) == 0u &&
                   hwymypffft::detail::SplitLevels(kMiB / 2 + 1, 3, passes, kMiB / 2) == 1u &&
-                  // and again while a block is still too large
-                  hwymypffft::detail::SplitLevels(8 * kMiB, 4, longer, kMiB / 2) == 2u;
+                  // and again while a block is still too large, capped at kMaxSplitLeaves (24)
+                  hwymypffft::detail::SplitLevels(8 * kMiB, 4, longer, kMiB / 2) == 2u &&
+                  hwymypffft::detail::SplitLevels(16 * kMiB, 5, passes5, kMiB / 2) == 2u &&
+                  hwymypffft::detail::SplitLevels(16 * kMiB, 4, fives, kMiB / 2) == 1u;
   if (!ok) std::printf("FAIL: split policy\n");
   return ok;
 }

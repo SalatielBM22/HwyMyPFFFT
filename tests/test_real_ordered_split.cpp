@@ -296,13 +296,15 @@ int main() {
   }
   hwy::SetSupportedTargetsForTest(0);
 
+  // With kMaxSplitLeaves == 24 and min real SIMD radix >= 3 (3^3 = 27 > 24),
+  // valid SIMD real splits reach levels 1 and 2 (<= 20 leaves).
   const bool has_simd =
       (targets.size() > 1u) || (targets.size() == 1u && targets[0] != HWY_SCALAR);
-  if (has_simd && !(cov.saw_l1 && cov.saw_l2 && cov.saw_l3 && cov.saw_fused_r8 &&
+  if (has_simd && !(cov.saw_l1 && cov.saw_l2 && cov.saw_fused_r8 &&
                     cov.saw_fused_r4 && cov.saw_fallback)) {
     std::fprintf(stderr,
-                 "FAIL: incomplete split coverage l1=%d l2=%d l3=%d r8=%d r4=%d fb=%d\n",
-                 cov.saw_l1, cov.saw_l2, cov.saw_l3, cov.saw_fused_r8, cov.saw_fused_r4,
+                 "FAIL: incomplete split coverage l1=%d l2=%d r8=%d r4=%d fb=%d\n",
+                 cov.saw_l1, cov.saw_l2, cov.saw_fused_r8, cov.saw_fused_r4,
                  cov.saw_fallback);
     return 1;
   }

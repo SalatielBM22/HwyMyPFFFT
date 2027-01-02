@@ -13,9 +13,10 @@ A direct port of [`marton78/pffft`](https://github.com/marton78/pffft) at commit
 | `src/kernels/radices_cplx-inl.hpp` | Complex passes: radix 2, 3, 5, 6, 8, and the loop over passes | `passf*` / `passb*` |
 | `src/kernels/radices_cplx4-inl.hpp` | Complex radix 4, which can read or write interleaved data | `passf4` / `passb4`, `split_top4_il_ps` |
 | `src/kernels/split_cplx-inl.hpp` | Long complex transforms, block by block | `cfft_split_ps` |
-| `src/kernels/split_real-inl.hpp` | Long real transforms, block by block | `rfft_split_ps` |
+| `src/kernels/split_real-inl.hpp` | Long real transforms, composed leaf-fused split (`SplitRealDeinComposed` / `SplitRealInterComposed`) | `rfft_split_ps` |
 | `src/kernels/radices_real*-inl.hpp` | Real passes, forward and backward | `radf*` / `radb*` |
-| `src/kernels/finalize*-inl.hpp` | Final combine and initial split across lanes (incl. fused ordered real finalize & NEON `Double4Pair` `N=96`) | finalize / preprocess |
+| `src/kernels/finalize*-inl.hpp` | Finalize/preprocess (incl. fused ordered real/complex finalize & preprocess) | finalize / preprocess |
+| `src/kernels/double4_*-inl.hpp` | AArch64 NEON logical 4-lane `Double4Pair` (`2 × CappedTag<double, 2>`) odd-$v_2(N)$ tier | HwyMyPFFFT original |
 | `src/kernels/reorder-inl.hpp` | Ordered and unordered layouts | `pffft_zreorder` |
 | `src/kernels/convolve-inl.hpp` | Spectral multiply, with single-write vector block 0 and 32-reg `KB=2` unroll | `zconvolve_*` |
 | `src/kernels/zero_phase-inl.hpp` | Zero-phase conversion and multiply | `zconvert_zp`, `zconvolve_zp` |
@@ -47,11 +48,11 @@ On ARM64 the `SVE2_128`, `SVE2` and `SVE` targets are not built by default: on 1
 
 ## Long transforms
 
-A pass with `l1 == 1` leaves independent blocks behind it, and what is left is each block's own DFT, with the same twiddles. A plan whose array is over 512 KiB and at most 16 MiB (over 2 MiB for a real transform on ARM64) therefore finishes one block before it starts the next, so that a block that fits a cache level stays in it, splitting again while a block is over 512 KiB and has more than two passes left. A transform running with one lane, as in a scalar-only build, is never split. The results are bit for bit those of the unsplit passes (`hwymypffft_split`).
+A pass with `l1 == 1` leaves independent blocks behind it, and what is left is each block's own DFT, with the same twiddles. A plan whose array is over 512 KiB and at most 16 MiB therefore finishes one block before it starts the next, so that a block that fits a cache level stays in it, splitting again while a block is over 512 KiB, has more than two passes left, and stays within `kMaxSplitLeaves = 24` leaf blocks (preventing 64-stream L2 set aliasing and L1 dTLB thrash on 16 MiB arrays). A transform running with one lane, as in a scalar-only build, is never split. The results are bit for bit those of the unsplit passes (`hwymypffft_split`, `hwymypffft_real_ordered_split`).
 
-Complex blocks are decimated in frequency both ways, so their results are interleaved by the sweep that follows anyway: the finalize going forward, the final interleave going backward. A real transform needs one sweep of its own: going forward the input is gathered into blocks before them, going backward their results are spread back after them.
+Complex blocks are decimated in frequency both ways, so their results are interleaved by the sweep that follows anyway: the finalize (or fused ordered finalize) going forward, the final interleave going backward. Long real transforms fuse the deinterleave/interleave sweep with the leaf `ido == 1` radix-8 or paired radix-4 pass (`SplitRealDeinComposed` / `SplitRealInterComposed`), falling back to separate gather/spread sweeps for other leaf radices.
 
-The bounds are measurements on one x86-64 server and one ARM64 phone, described in pull requests 15 and 17: splitting gained from 1 MiB to 16 MiB, gained nothing where the array and its scratch already fit L2, and lost 5% to 18% in complex `double` at 64 MiB. The real split needs a sweep of its own, and on the phone it lost up to 24% at 0.75 to 1 MiB, hence the later start there.
+The bounds are measurements on x86-64 (`EPYC 7763`) and ARM64 (`Neoverse-N2/V3`, `Cortex-A78`): splitting gains from 1 MiB to 16 MiB, gains nothing where the array and its scratch already fit L2, and loses in complex `double` at 64 MiB. With composed leaf-fused real splitting removing the extra gather/spread sweep, real arrays split above 512 KiB on both x86-64 and ARM64.
 
 ## The ends of a complex transform
 
@@ -86,8 +87,8 @@ Creating, moving or destroying a plan needs exclusive access; everything else ma
 
 Measured against upstream on hosted runners ([results](benchmarks/README.md), [five-CPU snapshot](benchmarks/snapshots/2026-12-23/README.md)):
 
-- Large real transforms (`N = 1M`), most in `double`.
 - Complex `float` against the eight-lane kernels upstream added after the ported commit: on one AVX-512 Xeon, the newest upstream (`c136dfb`) was still up to 1.4× faster at 4096 to 65536 points.
-- `float` on the SSE targets, and `double` where the Highway vector is narrower than upstream's (except ARM64 NEON `N = 96` real `double`, which uses the isolated `Double4Pair` path).
+- `float` on the 16-register SSE targets (`N >= 16384` real and small `zconvolve_acc`), and even-$v_2(N)$ `double` sizes where the Highway vector is narrower than upstream's 4-wide pair layout (odd-$v_2(N)$ non-split `double` sizes on AArch64 NEON use the `Double4Pair` 4-lane tier).
+- Small mixed sizes forced down to 4 lanes on wide x86-64 targets (e.g. `f32` complex `N = 480` on AVX2).
 
 [`JuliaMath/FFTL.jl`](https://github.com/JuliaMath/FFTL.jl) / Knopp et al. (2026) was studied clean-room: the Smooth × Prime fused-chirp Bluestein decomposition is implemented from first principles in `src/bluestein.cpp`; radix-8 in middle passes on ARM and `FCMLA` remain untried.
