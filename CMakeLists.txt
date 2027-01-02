@@ -435,6 +435,21 @@ if(HWYMYPFFFT_BUILD_TESTS)
   hwymypffft_apply_compile_options(hwymypffft_real_ordered_split)
   add_test(NAME hwymypffft_real_ordered_split COMMAND hwymypffft_real_ordered_split)
 
+  add_executable(hwymypffft_double4
+    tests/test_double4.cpp
+  )
+  target_include_directories(hwymypffft_double4
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+  )
+  target_link_libraries(hwymypffft_double4
+    PRIVATE
+      HwyMyPFFFT::core
+      PFFFT
+  )
+  hwymypffft_apply_compile_options(hwymypffft_double4)
+  add_test(NAME hwymypffft_double4 COMMAND hwymypffft_double4)
+
   if(HWYMYPFFFT_BUILD_EXT)
     add_executable(hwymypffft_ext_tests
       tests/test_ext.cpp
