@@ -7,16 +7,16 @@ Every ratio here is **upstream PFFFT's median time divided by this library's**: 
 <!-- BENCH_SYNC:START -->
 ### CI arm64 · Neoverse-N2
 
-Commit `36e65cf`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53235864927](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53235864927).
+Commit `cb0eb47`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53256531883](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53256531883).
 Files: [results.csv](ci/arm64/results.csv) · [manifest.json](ci/arm64/manifest.json) · [summary.md](ci/arm64/summary.md)
 
 Dispatch target `NEON_BF16`, geometric mean (lowest to highest) over all sizes:
 
 |  | float real | float complex | float convolution | double real | double complex |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| ratio | 1.00 (0.87–1.09) | **1.05** (0.93–1.14) | **1.01** (0.99–1.03) | 0.93 (0.81–1.02) | 0.96 (0.89–1.01) |
+| ratio | 0.99 (0.87–1.06) | **1.03** (0.93–1.12) | **1.01** (0.99–1.03) | 0.93 (0.81–1.02) | 0.96 (0.90–1.01) |
 
-A/A noise: median 0.32%, worst cell 4.7%.
+A/A noise: median 0.23%, worst cell 3.3%.
 
 ![Throughput: CI arm64 · Neoverse-N2](ci/arm64/throughput.png)
 
@@ -24,24 +24,24 @@ A/A noise: median 0.32%, worst cell 4.7%.
 
 ![Every SIMD target: CI arm64 · Neoverse-N2](ci/arm64/targets.png)
 
-### CI x86-64 · AMD EPYC 7763 64-Core Processor
+### CI x86-64 · Intel(R) Xeon(R) 6975P-C
 
-Commit `36e65cf`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53235864927](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53235864927).
+Commit `cb0eb47`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53256531883](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53256531883).
 Files: [results.csv](ci/x86-64/results.csv) · [manifest.json](ci/x86-64/manifest.json) · [summary.md](ci/x86-64/summary.md)
 
-Dispatch target `AVX2`, geometric mean (lowest to highest) over all sizes:
+Dispatch target `AVX3_SPR`, geometric mean (lowest to highest) over all sizes:
 
 |  | float real | float complex | float convolution | double real | double complex |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| ratio | **1.18** (0.83–1.54) | **1.28** (1.10–1.48) | **1.34** (1.02–2.00) | 0.79 (0.73–0.83) | 0.91 (0.70–1.12) |
+| ratio | **1.16** (0.90–1.58) | **1.17** (0.89–1.66) | **1.43** (0.92–2.22) | **1.11** (0.95–1.49) | **1.09** (0.87–1.50) |
 
-A/A noise: median 1.09%, worst cell 69.3%.
+A/A noise: median 1.29%, worst cell 13.3%.
 
-![Throughput: CI x86-64 · AMD EPYC 7763 64-Core Processor](ci/x86-64/throughput.png)
+![Throughput: CI x86-64 · Intel(R) Xeon(R) 6975P-C](ci/x86-64/throughput.png)
 
-![Speed relative to PFFFT: CI x86-64 · AMD EPYC 7763 64-Core Processor](ci/x86-64/speedup.png)
+![Speed relative to PFFFT: CI x86-64 · Intel(R) Xeon(R) 6975P-C](ci/x86-64/speedup.png)
 
-![Every SIMD target: CI x86-64 · AMD EPYC 7763 64-Core Processor](ci/x86-64/targets.png)
+![Every SIMD target: CI x86-64 · Intel(R) Xeon(R) 6975P-C](ci/x86-64/targets.png)
 
 ### Cortex-A78
 
