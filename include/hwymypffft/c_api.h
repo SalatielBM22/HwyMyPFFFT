@@ -113,6 +113,40 @@ int hwymypffft_reorder_f64(const hwymypffft_plan_f64* plan,
                              double* output,
                              hwymypffft_direction dir);
 
+/*
+ * Arbitrary-length real-time 1D plans (hwymypffft::GeneralPlan<T>):
+ *   - Native 5-smooth sizes delegate directly to Plan<T>.
+ *   - Other sizes use Smooth x Prime or zero-alloc Bluestein over Plan<T>.
+ *   - Real spectra use standard interleaved Hermitian layout of 2*(N/2 + 1)
+ *     scalars: [Re(0), 0, Re(1), Im(1), ..., Re(N/2), Im(N/2)].
+ *   - Transforms are unscaled: backward after forward multiplies by N.
+ */
+typedef struct hwymypffft_general_plan_f32 hwymypffft_general_plan_f32;
+typedef struct hwymypffft_general_plan_f64 hwymypffft_general_plan_f64;
+
+/* Smallest native 5-smooth size >= min_n, or 0 if invalid / out of range. */
+size_t hwymypffft_next_valid_size(size_t min_n, hwymypffft_transform_kind kind);
+
+hwymypffft_general_plan_f32* hwymypffft_new_general_plan_f32(size_t n,
+                                                             hwymypffft_transform_kind kind);
+void hwymypffft_destroy_general_plan_f32(hwymypffft_general_plan_f32* plan);
+size_t hwymypffft_general_scratch_elements_f32(const hwymypffft_general_plan_f32* plan);
+int hwymypffft_general_transform_f32(const hwymypffft_general_plan_f32* plan,
+                                     const float* input,
+                                     float* output,
+                                     float* scratch,
+                                     hwymypffft_direction dir);
+
+hwymypffft_general_plan_f64* hwymypffft_new_general_plan_f64(size_t n,
+                                                             hwymypffft_transform_kind kind);
+void hwymypffft_destroy_general_plan_f64(hwymypffft_general_plan_f64* plan);
+size_t hwymypffft_general_scratch_elements_f64(const hwymypffft_general_plan_f64* plan);
+int hwymypffft_general_transform_f64(const hwymypffft_general_plan_f64* plan,
+                                     const double* input,
+                                     double* output,
+                                     double* scratch,
+                                     hwymypffft_direction dir);
+
 #ifdef __cplusplus
 }
 #endif

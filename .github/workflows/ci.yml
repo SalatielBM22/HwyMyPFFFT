@@ -62,7 +62,10 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Compare against the 169-bit reference DFT
-        run: python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity
+        run: >
+          python3 scripts/verify_oracle_mpmath.py
+          --parity-bin build-rel/hwymypffft_parity
+          --bluestein-bin build-rel/hwymypffft_bluestein
 
       - name: Build the README quick start (C++ and C projects)
         run: python3 scripts/check_quickstart.py --highway build-rel/_deps/highway-src
@@ -73,7 +76,7 @@ jobs:
       - name: Audit AVX2 hot-loop assembly (Gate 4)
         run: |
           python3 scripts/audit_asm.py \
-            --archive build-rel/libhwymypffft.a \
+            --archive build-rel/libhwymypffft_core.a \
             --compile-commands build-rel/compile_commands.json \
             --namespace "hwymypffft::N_AVX2::" \
             --arch x86_64 \
@@ -107,14 +110,17 @@ jobs:
         run: ctest --test-dir build-rel --output-on-failure
 
       - name: Compare against the 169-bit reference DFT
-        run: python3 scripts/verify_oracle_mpmath.py --parity-bin build-rel/hwymypffft_parity
+        run: >
+          python3 scripts/verify_oracle_mpmath.py
+          --parity-bin build-rel/hwymypffft_parity
+          --bluestein-bin build-rel/hwymypffft_bluestein
 
       - name: Audit NEON hot-loop assembly
         run: |
           for target in N_NEON N_NEON_WITHOUT_AES N_NEON_BF16; do
             echo "== $target"
             python3 scripts/audit_asm.py \
-              --archive build-rel/libhwymypffft.a \
+              --archive build-rel/libhwymypffft_core.a \
               --compile-commands build-rel/compile_commands.json \
               --namespace "hwymypffft::${target}::" \
               --arch aarch64 \

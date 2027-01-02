@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 
 ### Added
 
+- Separated the real-time core CMake target as `HwyMyPFFFT::core` (`libhwymypffft_core.a`, strictly `noexcept`, zero-allocation execution, zero mutex, zero `std::complex`, Highway SIMD only), while keeping `HwyMyPFFFT::hwymypffft` as a backward-compatible interface target forwarding solely to `HwyMyPFFFT::core`.
+- Added `hwymypffft::GeneralPlan<T>` (`include/hwymypffft/bluestein.hpp`), `next_valid_transform_size`, and corresponding C ABI entry points (`hwymypffft_general_plan_{f32,f64}`, `hwymypffft_next_valid_size`) providing arbitrary-length real-time zero-allocation 1D complex and Hermitian real DFTs via native 5-smooth delegation, mixed Smooth × Prime Cooley–Tukey with fused twiddle-chirp phase, and zero-alloc Bluestein convolution with overflow-safe modular integer chirp phase over `Plan<T>`.
 - Port of PFFFT (`4d219e1`) to C++20 on Google Highway: real and complex transforms in `float` and `double`, ordered and unordered spectra, spectral convolution, C wrapper.
 - Run-time dispatch across Highway targets, with a width that follows `N` (native, eight lanes, four lanes).
 - Benchmarks against upstream on every SIMD target, with generated tables and charts under `docs/benchmarks/`; runs on `main` publish their results.

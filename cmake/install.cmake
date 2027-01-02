@@ -5,7 +5,7 @@ include(CMakePackageConfigHelpers)
 
 set(HWYMYPFFFT_PACKAGE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/HwyMyPFFFT)
 
-install(TARGETS hwymypffft EXPORT HwyMyPFFFTTargets
+install(TARGETS hwymypffft_core hwymypffft EXPORT HwyMyPFFFTTargets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 if(HWYMYPFFFT_BUILD_PFFFT_COMPAT)

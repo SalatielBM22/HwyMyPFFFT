@@ -2,6 +2,7 @@
 // Licensed under BSD 3-Clause License (see LICENSE).
 #pragma once
 
+#include "hwymypffft/bluestein.hpp"
 #include "hwymypffft/error.hpp"
 #include "hwymypffft/plan.hpp"
 #include "hwymypffft/spectrum.hpp"
