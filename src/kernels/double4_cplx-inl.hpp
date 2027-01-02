@@ -15,6 +15,7 @@
 #define HWYMYPFFFT_KERNELS_DOUBLE4_CPLX_INL_HPP_
 #endif
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 
@@ -238,6 +239,8 @@ HWY_NOINLINE void PassCplx5Double4(std::size_t ido, std::size_t l1,
         ComplexMulFsign<kFsign>(d2, dr5, di5, hn::Set(d2, wa4[i]), hn::Set(d2, wa4[i + 1u]));
         D4StoreH(dr5, d2, ch + 4u * l1ido_s, i, h);
         D4StoreH(di5, d2, ch + 4u * l1ido_s, i + 1u, h);
+        // Compiler-only barrier prevents LLVM from interleaving h=2 loads across h=0 stores.
+        if (h == 0u) std::atomic_signal_fence(std::memory_order_seq_cst);
       }
     }
   }
@@ -288,6 +291,7 @@ HWY_NOINLINE void PassCplx6Double4(std::size_t l1, const double* HWY_RESTRICT cc
         D4StoreH(AddFsign<kFsign>(cr, ui), d2, ch + 5u * l1ido_s, 0u, h);
         D4StoreH(SubFsign<kFsign>(ci, ur), d2, ch + 5u * l1ido_s, 1u, h);
       }
+      if (h == 0u) std::atomic_signal_fence(std::memory_order_seq_cst);
     }
   }
 }
@@ -353,6 +357,7 @@ HWY_NOINLINE void PassCplx8Double4(std::size_t l1, const double* HWY_RESTRICT cc
         D4StoreCplxH<kPairsOut>(d2, SubFsign<kFsign>(t1r, t4r), SubFsign<kFsign>(t1i, t4i),
                                 ch + 7u * l1ido_s, 0u, h);
       }
+      if (h == 0u) std::atomic_signal_fence(std::memory_order_seq_cst);
     }
   }
 }
@@ -404,6 +409,7 @@ HWY_NOINLINE void CplxFinalizeDouble4(std::size_t ncvec, const double* HWY_RESTR
     D4Transpose4x4(d2, i0, i1, i2, i3);
     CplxFinalizeHalfD2<kOrdered>(d2, r0.lo, r1.lo, r2.lo, r3.lo, i0.lo, i1.lo, i2.lo, i3.lo, eb,
                                  out, b, dk, 0u);
+    std::atomic_signal_fence(std::memory_order_seq_cst);
     CplxFinalizeHalfD2<kOrdered>(d2, r0.hi, r1.hi, r2.hi, r3.hi, i0.hi, i1.hi, i2.hi, i3.hi, eb,
                                  out, b, dk, 2u);
   }

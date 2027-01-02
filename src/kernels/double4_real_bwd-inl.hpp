@@ -14,6 +14,7 @@
 #define HWYMYPFFFT_KERNELS_DOUBLE4_REAL_BWD_INL_HPP_
 #endif
 
+#include <atomic>
 #include <cstddef>
 
 #include "src/kernels/double4_real_fwd-inl.hpp"
@@ -290,6 +291,7 @@ HWY_NOINLINE void RadB5Double4(std::size_t ido, std::size_t l1,
       D4StoreH(hn::Sub(cr3, ci4), d2, ch, ch_idx(1u, k, 3u), h);
       D4StoreH(hn::Add(cr3, ci4), d2, ch, ch_idx(1u, k, 4u), h);
       D4StoreH(hn::Add(cr2, ci5), d2, ch, ch_idx(1u, k, 5u), h);
+      if (h == 0u) std::atomic_signal_fence(std::memory_order_seq_cst);
     }
   }
   if (ido == 1u) return;
@@ -300,6 +302,7 @@ HWY_NOINLINE void RadB5Double4(std::size_t ido, std::size_t l1,
     double* HWY_RESTRICT out = ch + 4u * (k - 1u) * ido;
     for (std::size_t i = 3u; i <= ido; i += 2u) {
       RadB5StepH(d2, in, out, ido, l1ido, i, wa1, wa2, wa3, wa4, vtr11, vti11, vtr12, vti12, 0u);
+      std::atomic_signal_fence(std::memory_order_seq_cst);
       RadB5StepH(d2, in, out, ido, l1ido, i, wa1, wa2, wa3, wa4, vtr11, vti11, vtr12, vti12, 2u);
     }
     if (even) {
@@ -320,6 +323,7 @@ HWY_NOINLINE void RadB5Double4(std::size_t ido, std::size_t l1,
         D4StoreH(hn::Add(s2, p2), d2, ch, ch_idx(ido, k, 3u), h);
         D4StoreH(hn::Sub(s2, p2), d2, ch, ch_idx(ido, k, 4u), h);
         D4StoreH(hn::Add(s1, p1), d2, ch, ch_idx(ido, k, 5u), h);
+        if (h == 0u) std::atomic_signal_fence(std::memory_order_seq_cst);
       }
     }
   }

@@ -16,6 +16,7 @@
 #define HWYMYPFFFT_KERNELS_DOUBLE4_REAL_FWD_INL_HPP_
 #endif
 
+#include <atomic>
 #include <cstddef>
 
 #include "src/kernels/double4_pair-inl.hpp"
@@ -281,6 +282,9 @@ HWY_NOINLINE void RadF5Double4(std::size_t ido, std::size_t l1,
       D4StoreH(hn::Add(c1, hn::MulAdd(vtr12, cr2, hn::Mul(vtr11, cr3))), d2, ch,
                ch_idx(ido, 4u, k), h);
       D4StoreH(hn::NegMulAdd(vti11, ci4, hn::Mul(vti12, ci5)), d2, ch, ch_idx(1u, 5u, k), h);
+      // Compiler-only scheduling barrier prevents LLVM from interleaving the
+      // h=2 loads across h=0 stores and spilling NEON V-registers.
+      if (h == 0u) std::atomic_signal_fence(std::memory_order_seq_cst);
     }
   }
   if (ido == 1u) return;
@@ -291,6 +295,7 @@ HWY_NOINLINE void RadF5Double4(std::size_t ido, std::size_t l1,
     double* HWY_RESTRICT out = ch + 20u * (k - 1u) * ido;
     for (std::size_t i = 3u; i <= ido; i += 2u) {
       RadF5StepH(d2, in, out, ido, l1ido, i, wa1, wa2, wa3, wa4, vtr11, vti11, vtr12, vti12, 0u);
+      std::atomic_signal_fence(std::memory_order_seq_cst);
       RadF5StepH(d2, in, out, ido, l1ido, i, wa1, wa2, wa3, wa4, vtr11, vti11, vtr12, vti12, 2u);
     }
     if (even) {
@@ -309,6 +314,7 @@ HWY_NOINLINE void RadF5Double4(std::size_t ido, std::size_t l1,
                  ch_idx(ido, 3u, k), h);
         D4StoreH(hn::NegMulAdd(vti11, c, hn::Mul(vti12, dv)), d2, ch, ch_idx(1u, 4u, k), h);
         D4StoreH(hn::Add(x0, hn::Add(a, b)), d2, ch, ch_idx(ido, 5u, k), h);
+        if (h == 0u) std::atomic_signal_fence(std::memory_order_seq_cst);
       }
     }
   }
