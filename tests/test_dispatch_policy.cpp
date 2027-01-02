@@ -7,8 +7,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <type_traits>
 
 #include "hwymypffft/hwymypffft.hpp"
+#include "src/plan_setup.hpp"
 #include "src/target_policy.hpp"
 #include "src/width_policy.hpp"
 
@@ -58,9 +60,20 @@ bool check_widths(const Case (&cases)[Count], const char* type) {
     return false;
   }
   const std::size_t native = wide.simd_lanes();  // 4096 divides for every width
+  const bool is_arm64_neon =
+#if HWY_ARCH_ARM_A64
+      (std::strncmp(wide.active_target_name(), "NEON", 4) == 0);
+#else
+      false;
+#endif
   bool ok = true;
   for (const Case& c : cases) {
-    const std::size_t want = native >= 16u ? c.on16 : (native == 8u ? c.on8 : native);
+    std::size_t want = native >= 16u ? c.on16 : (native == 8u ? c.on8 : native);
+    if constexpr (std::is_same_v<T, double>) {
+      if (hwymypffft::detail::UseDouble4Pair(c.n, c.kind, native, is_arm64_neon)) {
+        want = 4u;
+      }
+    }
     Plan<T> plan;
     const bool made = Plan<T>::try_create(c.n, c.kind, plan) == Status::kOk;
     if (!made || plan.simd_lanes() != want) {
