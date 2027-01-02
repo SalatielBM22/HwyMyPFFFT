@@ -71,17 +71,8 @@ inline Status TransformDouble4Proto(const double* in,
                                      passes, dir, ordered);
   }
 #endif
-  (void)in;
-  (void)out;
-  (void)scratch;
-  (void)e_twiddles;
-  (void)pass_twiddles;
-  (void)n;
-  (void)ncvec;
-  (void)nf;
-  (void)passes;
-  (void)dir;
-  (void)ordered;
+  (void)in; (void)out; (void)scratch; (void)e_twiddles; (void)pass_twiddles;
+  (void)n; (void)ncvec; (void)nf; (void)passes; (void)dir; (void)ordered;
   return Status::kInvalidArgument;
 }
 
@@ -312,25 +303,35 @@ HWY_INLINE Status TransformInternal(D d,
 
   if (dir == Direction::kForward) {
     const bool fused_real_ord =
-        ordered && (kind == TransformKind::kReal) && kFuseRealFinalizeOrdered<D> &&
+        ordered && (kind == TransformKind::kReal) && kFuseRealOrdered<D> &&
         (w == 2u || w == 4u || w == 8u);
     const bool fused_cplx_ord =
         ordered && (kind == TransformKind::kComplex) && kFuseCplxOrdered<D>;
+    const bool fused_real_split =
+        (split != 0) && (kind == TransformKind::kReal) &&
+        CanFuseRealSplit(levels, nf, passes, total_scalars / w);
     const bool do_post_reorder = ordered && !fused_real_ord && !fused_cplx_ord;
-    ib = (nf_odd ? 0 : 1) ^ (do_post_reorder ? 1 : 0);
+    ib = (nf_odd ? 0 : 1) ^ (do_post_reorder ? 1 : 0) ^ (fused_real_split ? 1 : 0);
     if (kind == TransformKind::kReal) {
       if (split != 0) {
         if (input == buff[ib]) ib = !ib;  // the gather is a permutation
-        GatherBlocks(d, total_scalars / w, SplitOrder(levels, passes, total_scalars / w), input,
-                     buff[ib]);
-        RunRealForwardBlock(d, 0u, levels, nf, passes, buff[ib], buff[!ib], total_scalars,
-                            pass_twiddles);
-        ib ^= static_cast<int>(nf & 1u);
+        if (fused_real_split) {
+          SplitRealDeinComposed(d, total_scalars / w, levels, nf, passes, input, buff[ib]);
+          RunRealForwardBlock(d, 0u, levels, nf - 1u, passes, buff[ib], buff[!ib], total_scalars,
+                              pass_twiddles);
+          ib ^= static_cast<int>((nf - 1u) & 1u);
+        } else {
+          GatherBlocks(d, total_scalars / w, SplitOrder(levels, passes, total_scalars / w), input,
+                       buff[ib]);
+          RunRealForwardBlock(d, 0u, levels, nf, passes, buff[ib], buff[!ib], total_scalars,
+                              pass_twiddles);
+          ib ^= static_cast<int>(nf & 1u);
+        }
       } else {
         T* res = RunRealForwardPasses(d, nf, passes, input, buff[ib], buff[!ib], pass_twiddles);
         ib = (res == buff[0]) ? 0 : 1;
       }
-      if constexpr (kFuseRealFinalizeOrdered<D>) {
+      if constexpr (kFuseRealOrdered<D>) {
         if (fused_real_ord) {
           RealFinalizeOrdered(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
           ib = !ib;
@@ -398,9 +399,15 @@ HWY_INLINE Status TransformInternal(D d,
   } else {
     const bool fused_cplx_pre =
         ordered && (kind == TransformKind::kComplex) && kFuseCplxOrdered<D>;
-    ib = (nf_odd ? 1 : 0) ^ split;
+    const bool fused_real_pre =
+        ordered && (kind == TransformKind::kReal) && kFuseRealOrdered<D> &&
+        (w == 2u || w == 4u || w == 8u);
+    const bool fused_real_split =
+        (split != 0) && (kind == TransformKind::kReal) &&
+        CanFuseRealSplit(levels, nf, passes, total_scalars / w);
+    ib = (nf_odd ? 1 : 0) ^ split ^ (fused_real_split ? 1 : 0);
     const T* pre_in = input;
-    if (ordered && !fused_cplx_pre) {
+    if (ordered && !fused_cplx_pre && !fused_real_pre) {
       if (input == buff[!ib]) ib = !ib;
       RunReorder(d, input, buff[!ib], n, kind, Direction::kBackward);
       pre_in = buff[!ib];
@@ -409,14 +416,31 @@ HWY_INLINE Status TransformInternal(D d,
     }
 
     if (kind == TransformKind::kReal) {
-      RealPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+      if constexpr (kFuseRealOrdered<D>) {
+        if (fused_real_pre) {
+          RealPreprocessOrdered(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+        } else {
+          RealPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+        }
+      } else {
+        RealPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+      }
       if (split != 0) {
-        RunRealBackwardBlock(d, 0u, levels, nf, passes, buff[ib], buff[!ib], total_scalars,
-                             pass_twiddles);
-        const int res = ib ^ static_cast<int>(nf & 1u);
-        SpreadBlocks(d, total_scalars / w, SplitOrder(levels, passes, total_scalars / w),
-                     buff[res], buff[res ^ 1]);
-        ib = res ^ 1;
+        if (fused_real_split) {
+          RunRealBackwardBlock(d, 0u, levels, nf - 1u, passes, buff[ib], buff[!ib], total_scalars,
+                               pass_twiddles);
+          const int res = ib ^ static_cast<int>((nf - 1u) & 1u);
+          SplitRealInterComposed(d, total_scalars / w, levels, nf, passes, buff[res],
+                                 buff[res ^ 1]);
+          ib = res ^ 1;
+        } else {
+          RunRealBackwardBlock(d, 0u, levels, nf, passes, buff[ib], buff[!ib], total_scalars,
+                               pass_twiddles);
+          const int res = ib ^ static_cast<int>(nf & 1u);
+          SpreadBlocks(d, total_scalars / w, SplitOrder(levels, passes, total_scalars / w),
+                       buff[res], buff[res ^ 1]);
+          ib = res ^ 1;
+        }
       } else {
         T* res = RunRealBackwardPasses(d, nf, passes, buff[ib], buff[0], buff[1], pass_twiddles);
         ib = (res == buff[0]) ? 0 : 1;

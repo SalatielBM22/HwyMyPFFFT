@@ -116,6 +116,9 @@ class SplitOrder {
     return here;
   }
 
+  // Advances the element-within-block offset after a full cycle of leaf groups.
+  HWY_INLINE void Advance(std::size_t delta) noexcept { pos_ += delta; }
+
  private:
   std::size_t levels_;
   std::size_t pos_ = 0;

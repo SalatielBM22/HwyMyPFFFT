@@ -421,6 +421,20 @@ if(HWYMYPFFFT_BUILD_TESTS)
   hwymypffft_apply_compile_options(hwymypffft_cplx_ordered)
   add_test(NAME hwymypffft_cplx_ordered COMMAND hwymypffft_cplx_ordered)
 
+  add_executable(hwymypffft_real_ordered_split
+    tests/test_real_ordered_split.cpp
+  )
+  target_include_directories(hwymypffft_real_ordered_split
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+  )
+  target_link_libraries(hwymypffft_real_ordered_split
+    PRIVATE
+      HwyMyPFFFT::core
+  )
+  hwymypffft_apply_compile_options(hwymypffft_real_ordered_split)
+  add_test(NAME hwymypffft_real_ordered_split COMMAND hwymypffft_real_ordered_split)
+
   if(HWYMYPFFFT_BUILD_EXT)
     add_executable(hwymypffft_ext_tests
       tests/test_ext.cpp

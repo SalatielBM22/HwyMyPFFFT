@@ -221,20 +221,28 @@ HWY_NOINLINE void RadB4(D d,
     for (std::size_t k = 0; k < l1ido; k += ido) {
       const std::size_t base = 4u * k;
       for (std::size_t i = 2u; i < ido; i += 2u) {
-        hn::VFromD<D> o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i;
-        RadB4Butterfly(d, cc, base, ido, i,
-                       hn::Set(d, wa1[i - 2u]), hn::Set(d, wa1[i - 1u]),
-                       hn::Set(d, wa2[i - 2u]), hn::Set(d, wa2[i - 1u]),
-                       hn::Set(d, wa3[i - 2u]), hn::Set(d, wa3[i - 1u]),
-                       o0r, o0i, o1r, o1i, o2r, o2i, o3r, o3i);
-        VStore(o0r, d, ch, k + i - 1u);
-        VStore(o0i, d, ch, k + i);
-        VStore(o1r, d, ch, k + i - 1u + l1ido);
-        VStore(o1i, d, ch, k + i + l1ido);
-        VStore(o2r, d, ch, k + i - 1u + 2u * l1ido);
-        VStore(o2i, d, ch, k + i + 2u * l1ido);
-        VStore(o3r, d, ch, k + i - 1u + 3u * l1ido);
-        VStore(o3i, d, ch, k + i + 3u * l1ido);
+        // Staged loads, immediate stores, and just-in-time twiddle broadcasts
+        // keep peak live vector pressure <= 10 (0 spills on 16-XMM SSE4).
+        const auto p_i0 = VLoad(d, cc, base + i - 1u), p_4i0 = VLoad(d, cc, base + 4u * ido - i - 1u);
+        const auto p_2pi0 = VLoad(d, cc, base + 2u * ido + i - 1u), p_2mi0 = VLoad(d, cc, base + 2u * ido - i - 1u);
+        const auto tr1 = hn::Sub(p_i0, p_4i0), tr2 = hn::Add(p_i0, p_4i0);
+        const auto ti4 = hn::Sub(p_2pi0, p_2mi0), tr3 = hn::Add(p_2pi0, p_2mi0);
+        VStore(hn::Add(tr2, tr3), d, ch, k + i - 1u);
+        auto cr3 = hn::Sub(tr2, tr3);
+        const auto p_i1 = VLoad(d, cc, base + i), p_4i1 = VLoad(d, cc, base + 4u * ido - i);
+        const auto p_2pi1 = VLoad(d, cc, base + 2u * ido + i), p_2mi1 = VLoad(d, cc, base + 2u * ido - i);
+        const auto ti3 = hn::Sub(p_2pi1, p_2mi1), tr4 = hn::Add(p_2pi1, p_2mi1);
+        auto cr2 = hn::Sub(tr1, tr4), cr4 = hn::Add(tr1, tr4);
+        const auto ti1 = hn::Add(p_i1, p_4i1), ti2 = hn::Sub(p_i1, p_4i1);
+        VStore(hn::Add(ti2, ti3), d, ch, k + i);
+        auto ci3 = hn::Sub(ti2, ti3);
+        auto ci2 = hn::Add(ti1, ti4), ci4 = hn::Sub(ti1, ti4);
+        ComplexMul(d, cr2, ci2, hn::Set(d, wa1[i - 2u]), hn::Set(d, wa1[i - 1u]), cr2, ci2);
+        VStore(cr2, d, ch, k + i - 1u + l1ido);       VStore(ci2, d, ch, k + i + l1ido);
+        ComplexMul(d, cr3, ci3, hn::Set(d, wa2[i - 2u]), hn::Set(d, wa2[i - 1u]), cr3, ci3);
+        VStore(cr3, d, ch, k + i - 1u + 2u * l1ido);  VStore(ci3, d, ch, k + i + 2u * l1ido);
+        ComplexMul(d, cr4, ci4, hn::Set(d, wa3[i - 2u]), hn::Set(d, wa3[i - 1u]), cr4, ci4);
+        VStore(cr4, d, ch, k + i - 1u + 3u * l1ido);  VStore(ci4, d, ch, k + i + 3u * l1ido);
       }
     }
     if ((ido & 1u) == 1u) return;

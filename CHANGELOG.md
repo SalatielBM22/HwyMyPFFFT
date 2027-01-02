@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 
 ### Changed
 
+- Ordered backward real transforms fuse backward reorder and preprocess (`RealPreprocessOrdered`) on fixed-width 2-lane and 4-lane tiers (and 8-lane tiers on 32-register targets), split real transforms fuse the deinterleave/interleave sweep with the leaf `ido == 1` radix-8 or paired radix-4 pass (`SplitRealDeinComposed` / `SplitRealInterComposed`), and `RadB4` stages its middle-loop stores and twiddle broadcasts to eliminate the 2 stack spills on 16-register SSE4 targets (`float` and `double`), all with bit-for-bit identical results.
 - Ordered complex transforms fuse `CplxFinalize`/`CplxFinalizeSplit` and `CplxPreprocess` with `RunReorder` (`CplxFinalizeOrdered`, `CplxFinalizeSplitOrdered`, `CplxPreprocessOrdered`) on fixed-width 2, 4, and 16-lane tiers (and 8-lane tiers on 32-register targets), eliminating the separate full-array reorder pass with bit-for-bit identical results.
 - `PassCplx8` emits L1d set-aliasing write prefetches on 32-register x86-64 (AVX-512) targets when `l1ido * lanes * sizeof(T)` is a 4 KiB multiple.
 - On 16-lane AVX-512 targets, real `float` plans for `N = 512` and `N = 1024` (`dk <= 2`) dispatch to the 8-lane EVEX256 in-register finalize tier instead of the 16-lane L1-tiled finalize path.
