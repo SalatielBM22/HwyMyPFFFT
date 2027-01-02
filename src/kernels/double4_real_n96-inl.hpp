@@ -274,11 +274,13 @@ HWY_NOINLINE void RealFinalizeDouble4(std::size_t ncvec, const double* HWY_RESTR
   }
 }
 
+// Processes one 128-bit half (lane_off = 0 for .lo -> rows 0..1, lane_off = 2
+// for .hi -> rows 2..3), transposes its two real and two imaginary output rows,
+// and stores them directly so zero VREGS carry over between halves (<= 14 peak).
 HWY_INLINE void RealPreprocessHalfD2(Double2Tag d2, const double* HWY_RESTRICT in_block,
                                      const double* HWY_RESTRICT eb_ptr, std::size_t lane_off,
-                                     Double2Vec& r0, Double2Vec& r1, Double2Vec& r2, Double2Vec& r3,
-                                     Double2Vec& i0, Double2Vec& i1, Double2Vec& i2,
-                                     Double2Vec& i3) noexcept {
+                                     double* HWY_RESTRICT out_block, bool skip_first_row,
+                                     std::size_t row0_vec, std::size_t row1_vec) noexcept {
   const Double2Vec a0 = hn::LoadU(d2, in_block + 0u + lane_off);
   const Double2Vec b0 = hn::LoadU(d2, in_block + 4u + lane_off);
   const Double2Vec a1 = hn::LoadU(d2, in_block + 8u + lane_off);
@@ -291,42 +293,38 @@ HWY_INLINE void RealPreprocessHalfD2(Double2Tag d2, const double* HWY_RESTRICT i
   const Double2Vec sr1 = hn::Add(a1, a2), dr1 = hn::Sub(a1, a2);
   const Double2Vec si0 = hn::Add(b0, b3), di0 = hn::Sub(b0, b3);
   const Double2Vec si1 = hn::Add(b1, b2), di1 = hn::Sub(b1, b2);
-  r0 = hn::Add(sr0, sr1);
-  r2 = hn::Sub(sr0, sr1);
-  r1 = hn::Sub(dr0, si1);
-  r3 = hn::Add(dr0, si1);
-  i0 = hn::Sub(di0, di1);
-  i2 = hn::Add(di0, di1);
-  i1 = hn::Sub(si0, dr1);
-  i3 = hn::Add(si0, dr1);
+  Double2Vec r0 = hn::Add(sr0, sr1);
+  Double2Vec r2 = hn::Sub(sr0, sr1);
+  Double2Vec r1 = hn::Sub(dr0, si1);
+  Double2Vec r3 = hn::Add(dr0, si1);
+  Double2Vec i0 = hn::Sub(di0, di1);
+  Double2Vec i2 = hn::Add(di0, di1);
+  Double2Vec i1 = hn::Sub(si0, dr1);
+  Double2Vec i3 = hn::Add(si0, dr1);
   ComplexMulConj(d2, r1, i1, hn::LoadU(d2, eb_ptr + 0u + lane_off),
                  hn::LoadU(d2, eb_ptr + 4u + lane_off), r1, i1);
   ComplexMulConj(d2, r2, i2, hn::LoadU(d2, eb_ptr + 8u + lane_off),
                  hn::LoadU(d2, eb_ptr + 12u + lane_off), r2, i2);
   ComplexMulConj(d2, r3, i3, hn::LoadU(d2, eb_ptr + 16u + lane_off),
                  hn::LoadU(d2, eb_ptr + 20u + lane_off), r3, i3);
+  if (!skip_first_row) {
+    D4Store({hn::InterleaveLower(d2, r0, r1), hn::InterleaveLower(d2, r2, r3)}, d2, out_block,
+            row0_vec);
+    D4Store({hn::InterleaveLower(d2, i0, i1), hn::InterleaveLower(d2, i2, i3)}, d2, out_block,
+            row0_vec + 1u);
+  }
+  D4Store({hn::InterleaveUpper(d2, r0, r1), hn::InterleaveUpper(d2, r2, r3)}, d2, out_block,
+          row1_vec);
+  D4Store({hn::InterleaveUpper(d2, i0, i1), hn::InterleaveUpper(d2, i2, i3)}, d2, out_block,
+          row1_vec + 1u);
 }
 
 HWY_INLINE void RealPreprocessBlockD4(Double2Tag d2, const double* HWY_RESTRICT in_block,
                                       const double* HWY_RESTRICT eb_ptr,
                                       double* HWY_RESTRICT out_block, bool first) noexcept {
-  Vec4D r0, r1, r2, r3, i0, i1, i2, i3;
-  // Process .lo and .hi halves independently before transposing r then i (peak <= 20 VREGS).
-  RealPreprocessHalfD2(d2, in_block, eb_ptr, 0u, r0.lo, r1.lo, r2.lo, r3.lo, i0.lo, i1.lo, i2.lo,
-                       i3.lo);
-  RealPreprocessHalfD2(d2, in_block, eb_ptr, 2u, r0.hi, r1.hi, r2.hi, r3.hi, i0.hi, i1.hi, i2.hi,
-                       i3.hi);
   const std::size_t off = first ? 0u : 2u;
-  D4Transpose4x4(d2, r0, r1, r2, r3);
-  if (!first) D4Store(r0, d2, out_block, 0u);
-  D4Store(r1, d2, out_block, off + 0u);
-  D4Store(r2, d2, out_block, off + 2u);
-  D4Store(r3, d2, out_block, off + 4u);
-  D4Transpose4x4(d2, i0, i1, i2, i3);
-  if (!first) D4Store(i0, d2, out_block, 1u);
-  D4Store(i1, d2, out_block, off + 1u);
-  D4Store(i2, d2, out_block, off + 3u);
-  D4Store(i3, d2, out_block, off + 5u);
+  RealPreprocessHalfD2(d2, in_block, eb_ptr, 0u, out_block, first, 0u, off);
+  RealPreprocessHalfD2(d2, in_block, eb_ptr, 2u, out_block, false, off + 2u, off + 4u);
 }
 
 template <typename D2 = Double2Tag>
