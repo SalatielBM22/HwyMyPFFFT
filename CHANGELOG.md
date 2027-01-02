@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 
 ### Changed
 
+- Isolated AArch64 NEON prototype for `N = 96` real `double` transforms using a logical 4-lane Highway vector pair (`2 × CappedTag<double, 2>`, `HWY_ARCH_ARM_A64 && (HWY_TARGET & HWY_ALL_NEON) != 0`, never enabled on x86-64 SSE* or SVE2_128), reducing `n_sub` from 48 (3 passes) to 24 (2 passes `[4, 6]`) with `RealFinalizeEdges4` and 64-byte interleaved reorder.
 - Spectral convolution (`zconvolve_accumulate`, `zconvolve_no_accu`) unrolls two blocks per iteration on 32-vector-register targets (ARM64 NEON/SVE and x86-64 AVX-512+), and the C / `pffft.h` convolution wrappers read `spectrum_layout()` once per call instead of once per operand.
 - `SpectrumLayoutTag` is now packed into 8 bytes (`UnorderedSpectrumView` and `ConstUnorderedSpectrumView` shrink from 32 to 16 bytes, keeping value passing without partial-byte STLF stalls), and real spectral convolution / zero-phase kernels write block 0 once with full-width vector stores instead of patching lane 0 with scalar stores.
 - Real radix-3 and 5 passes and the forward radix-4 pass address their vectors by element offsets, which an x86-64 address can scale by itself. The results are bit for bit the same. On one shared x86-64 Xeon (AVX2 and AVX3, `float`), real transforms that run four lanes wide, such as `N = 480` and `4800`, are about 1.1 to 1.4 times as fast, forward and backward (medians of 21 interleaved runs on a host whose A/A spread is wide). On one Cortex-A78 their times did not change.

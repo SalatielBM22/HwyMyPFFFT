@@ -33,6 +33,13 @@ constexpr bool is_direction(Direction dir) noexcept {
 }
 
 HWY_EXPORT(QueryTargetName);
+HWY_EXPORT(QuerySupportsDouble4Pair);
+HWY_EXPORT(TransformDouble4Proto);
+HWY_EXPORT(ReorderDouble4Proto);
+HWY_EXPORT(ZConvolveAccDouble4Proto);
+HWY_EXPORT(ZConvolveNoAccuDouble4Proto);
+HWY_EXPORT(ZConvertZpDouble4Proto);
+HWY_EXPORT(ZConvolveZpDouble4Proto);
 HWY_EXPORT_T(QueryActiveLanesF32, QueryActiveLanes<float>);
 HWY_EXPORT_T(QueryActiveLanesF64, QueryActiveLanes<double>);
 HWY_EXPORT_T(QueryCapped4LanesF32, QueryCapped4Lanes<float>);
@@ -221,12 +228,19 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
   }
 
   const std::size_t native_lanes = active_scalable_lanes<T>();
-  const detail::KernelWidth width = detail::choose_kernel_width(n, kind, native_lanes);
-  std::size_t effective_lanes = native_lanes;
-  if (width == detail::KernelWidth::kEight) {
-    effective_lanes = 8u;
-  } else if (width == detail::KernelWidth::kFour) {
-    effective_lanes = active_capped4_lanes<T>();
+  const bool use_double4_proto =
+      std::is_same_v<T, double> && kind == TransformKind::kReal && n == 96u &&
+      HWY_DYNAMIC_DISPATCH(QuerySupportsDouble4Pair)();
+  const detail::KernelWidth width =
+      use_double4_proto ? detail::KernelWidth::kNative
+                        : detail::choose_kernel_width(n, kind, native_lanes);
+  std::size_t effective_lanes = use_double4_proto ? 4u : native_lanes;
+  if (!use_double4_proto) {
+    if (width == detail::KernelWidth::kEight) {
+      effective_lanes = 8u;
+    } else if (width == detail::KernelWidth::kFour) {
+      effective_lanes = active_capped4_lanes<T>();
+    }
   }
 
   auto impl = std::unique_ptr<Impl>(new (std::nothrow) Impl());
@@ -239,7 +253,20 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
   impl->lanes = effective_lanes;
   impl->layout = SpectrumLayoutTag(n, effective_lanes, kind == TransformKind::kReal);
   impl->width = width;
-  impl->kernels = resolve_kernels<T>(width);
+  if constexpr (std::is_same_v<T, double>) {
+    if (use_double4_proto) {
+      impl->kernels = {HWY_DYNAMIC_POINTER(TransformDouble4Proto),
+                       HWY_DYNAMIC_POINTER(ReorderDouble4Proto),
+                       HWY_DYNAMIC_POINTER(ZConvolveAccDouble4Proto),
+                       HWY_DYNAMIC_POINTER(ZConvolveNoAccuDouble4Proto),
+                       HWY_DYNAMIC_POINTER(ZConvertZpDouble4Proto),
+                       HWY_DYNAMIC_POINTER(ZConvolveZpDouble4Proto)};
+    } else {
+      impl->kernels = resolve_kernels<T>(width);
+    }
+  } else {
+    impl->kernels = resolve_kernels<T>(width);
+  }
   impl->ncvec = ((kind == TransformKind::kReal) ? (n / 2u) : n) / effective_lanes;
   impl->scratch_count = scalars_per_transform<T>(n, kind);
   impl->target_name = HWY_DYNAMIC_DISPATCH(QueryTargetName)();
