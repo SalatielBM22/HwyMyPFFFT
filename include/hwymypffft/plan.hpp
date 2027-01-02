@@ -47,6 +47,40 @@ static_assert(static_cast<std::uint64_t>(kMaxTransformSize) <= SpectrumLayoutTag
   return rem == 1u;
 }
 
+// Smallest native 5-smooth transform size >= min_n (<= kMaxTransformSize), or 0
+// if kind is invalid or no valid size fits within kMaxTransformSize.
+[[nodiscard]] constexpr std::size_t next_valid_transform_size(std::size_t min_n,
+                                                              TransformKind kind) noexcept {
+  if (kind != TransformKind::kReal && kind != TransformKind::kComplex) {
+    return 0u;
+  }
+  const std::size_t required_multiple = (kind == TransformKind::kReal) ? 32u : 16u;
+  if (min_n <= required_multiple) {
+    return required_multiple;
+  }
+  if (min_n > kMaxTransformSize) {
+    return 0u;
+  }
+  std::size_t best = kMaxTransformSize + 1u;
+  const std::size_t max_base = kMaxTransformSize / required_multiple;
+  for (std::size_t p5 = 1u; p5 <= max_base;) {
+    for (std::size_t p35 = p5; p35 <= max_base;) {
+      std::size_t val = p35 * required_multiple;
+      while (val < min_n && val <= kMaxTransformSize / 2u) {
+        val *= 2u;
+      }
+      if (val >= min_n && val <= kMaxTransformSize && val < best) {
+        best = val;
+      }
+      if (p35 > max_base / 3u) break;
+      p35 *= 3u;
+    }
+    if (p5 > max_base / 5u) break;
+    p5 *= 5u;
+  }
+  return (best <= kMaxTransformSize) ? best : 0u;
+}
+
 // The name of the Highway target that a plan created now would run on.
 [[nodiscard]] const char* dispatched_target_name() noexcept;
 

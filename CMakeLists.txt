@@ -56,15 +56,20 @@ if(_hwy_inc)
   set_target_properties(hwy PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_hwy_inc}")
 endif()
 
-# Core HwyMyPFFFT library
-add_library(hwymypffft STATIC
+# Core HwyMyPFFFT library: strictly real-time (noexcept, zero-alloc execution,
+# zero mutex, zero std::complex, Highway SIMD only).
+add_library(hwymypffft_core STATIC
   src/pffft_hwy.cpp
+  src/bluestein.cpp
 )
-add_library(HwyMyPFFFT::hwymypffft ALIAS hwymypffft)
+add_library(HwyMyPFFFT::core ALIAS hwymypffft_core)
 # So that a shared library (a plugin, a language binding) can link it.
-set_target_properties(hwymypffft PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(hwymypffft_core PROPERTIES
+  EXPORT_NAME core
+  POSITION_INDEPENDENT_CODE ON
+)
 
-target_include_directories(hwymypffft
+target_include_directories(hwymypffft_core
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
@@ -73,26 +78,31 @@ target_include_directories(hwymypffft
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_link_libraries(hwymypffft
+target_link_libraries(hwymypffft_core
   PUBLIC
     hwy
 )
 
 # The public headers need C++20, whatever the consumer's default standard is.
-target_compile_features(hwymypffft PUBLIC cxx_std_20)
+target_compile_features(hwymypffft_core PUBLIC cxx_std_20)
 
 if(HWYMYPFFFT_STATIC_DISPATCH)
-  target_compile_definitions(hwymypffft PUBLIC HWY_COMPILE_ONLY_STATIC)
+  target_compile_definitions(hwymypffft_core PUBLIC HWY_COMPILE_ONLY_STATIC)
 endif()
 
 if(HWYMYPFFFT_ENABLE_SVE)
-  target_compile_definitions(hwymypffft PUBLIC HWYMYPFFFT_ENABLE_SVE=1)
+  target_compile_definitions(hwymypffft_core PUBLIC HWYMYPFFFT_ENABLE_SVE=1)
 endif()
 
 if(HWYMYPFFFT_BUILD_C_API)
-  target_sources(hwymypffft PRIVATE src/c_api.cpp)
-  target_compile_definitions(hwymypffft PUBLIC HWYMYPFFFT_HAS_C_API=1)
+  target_sources(hwymypffft_core PRIVATE src/c_api.cpp)
+  target_compile_definitions(hwymypffft_core PUBLIC HWYMYPFFFT_HAS_C_API=1)
 endif()
+
+# Backward-compatible umbrella alias forwarding solely to HwyMyPFFFT::core.
+add_library(hwymypffft INTERFACE)
+add_library(HwyMyPFFFT::hwymypffft ALIAS hwymypffft)
+target_link_libraries(hwymypffft INTERFACE hwymypffft_core)
 
 function(hwymypffft_apply_compile_options target_name)
   if(MSVC)
@@ -108,7 +118,7 @@ function(hwymypffft_apply_compile_options target_name)
   endif()
 endfunction()
 
-hwymypffft_apply_compile_options(hwymypffft)
+hwymypffft_apply_compile_options(hwymypffft_core)
 
 # Upstream's own API (pffft.h, pffft_double.h, pffft.hpp) over Plan<T>. It has
 # upstream's symbol names, so a binary links this or upstream PFFFT, not both.
@@ -356,6 +366,21 @@ if(HWYMYPFFFT_BUILD_TESTS)
   )
   hwymypffft_apply_compile_options(hwymypffft_threads)
   add_test(NAME hwymypffft_threads COMMAND hwymypffft_threads)
+
+  add_executable(hwymypffft_bluestein
+    tests/test_bluestein.cpp
+  )
+  target_link_libraries(hwymypffft_bluestein
+    PRIVATE
+      HwyMyPFFFT::core
+      Threads::Threads
+  )
+  target_include_directories(hwymypffft_bluestein
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+  )
+  hwymypffft_apply_compile_options(hwymypffft_bluestein)
+  add_test(NAME hwymypffft_bluestein COMMAND hwymypffft_bluestein)
 endif()
 
 if(HWYMYPFFFT_BUILD_BENCHMARKS)

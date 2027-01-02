@@ -9,6 +9,9 @@ find_package(HwyMyPFFFT 0.1 CONFIG REQUIRED)
 add_executable(consumer_cpp main.cpp)
 target_link_libraries(consumer_cpp PRIVATE HwyMyPFFFT::hwymypffft)
 
+add_executable(consumer_core main.cpp)
+target_link_libraries(consumer_core PRIVATE HwyMyPFFFT::core)
+
 option(CONSUMER_C "Also build the C consumer (needs the C wrapper)" ON)
 if(CONSUMER_C)
   add_executable(consumer_c main.c)

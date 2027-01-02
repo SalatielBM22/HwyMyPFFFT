@@ -93,7 +93,7 @@ def main() -> int:
             print(f"FAIL: the consumer took Highway from {highway}, not from the package")
             return 1
         run(["cmake", "--build", build, "-j"])
-        names = ["consumer_cpp"] + ["consumer_c"] * c_api
+        names = ["consumer_cpp", "consumer_core"] + ["consumer_c"] * c_api
         names += ["consumer_pffft", "consumer_pffft_cpp"] * compat
         names += ["consumer_pffastconv"] * fastconv
         for name in names:
