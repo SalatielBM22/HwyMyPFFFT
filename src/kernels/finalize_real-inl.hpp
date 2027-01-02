@@ -173,6 +173,55 @@ HWY_INLINE void RealFinalizeBlock(D d,
   }
 }
 
+template <typename T>
+HWY_INLINE void RealFinalizeEdges(std::size_t w,
+                                  const T* HWY_RESTRICT cr,
+                                  const T* HWY_RESTRICT ci,
+                                  const double* HWY_RESTRICT w_twiddles,
+                                  T* HWY_RESTRICT out) noexcept {
+  if (w == 4u) {
+    RealFinalizeEdges4(cr, ci, out);
+    return;
+  }
+  const std::size_t period = 2u * w;
+  double sum_dc = 0.0, sum_nyq = 0.0;
+  for (std::size_t c = 0; c < w; ++c) {
+    const double v = static_cast<double>(cr[c]);
+    sum_dc += v;
+    sum_nyq += ((c & 1u) == 0u) ? v : -v;
+  }
+  out[0u * w] = static_cast<T>(sum_dc);
+  out[1u * w] = static_cast<T>(sum_nyq);
+
+  for (std::size_t h = 1u; h < w / 2u; ++h) {
+    double re = 0.0, im = 0.0;
+    for (std::size_t c = 0; c < w; ++c) {
+      const std::size_t idx = (2u * c * h) % period;
+      const double cv = w_twiddles[2u * idx + 0u];
+      const double sv = w_twiddles[2u * idx + 1u];
+      const double v = static_cast<double>(cr[c]);
+      re += v * cv;
+      im -= v * sv;
+    }
+    out[(4u * h + 0u) * w] = static_cast<T>(re);
+    out[(4u * h + 1u) * w] = static_cast<T>(im);
+  }
+
+  for (std::size_t h = 0u; h < w / 2u; ++h) {
+    double re = 0.0, im = 0.0;
+    for (std::size_t c = 0; c < w; ++c) {
+      const std::size_t idx = (c * (2u * h + 1u)) % period;
+      const double cv = w_twiddles[2u * idx + 0u];
+      const double sv = w_twiddles[2u * idx + 1u];
+      const double v = static_cast<double>(ci[c]);
+      re += v * cv;
+      im -= v * sv;
+    }
+    out[(4u * h + 2u) * w] = static_cast<T>(re);
+    out[(4u * h + 3u) * w] = static_cast<T>(im);
+  }
+}
+
 template <class D, typename T = hn::TFromD<D>>
 HWY_NOINLINE void RealFinalize(D d,
                                std::size_t ncvec,
@@ -189,7 +238,6 @@ HWY_NOINLINE void RealFinalize(D d,
   const std::size_t dk = ncvec / w;
   const std::size_t blk_vecs = 2u * w;
   const std::size_t e_stride = 2u * (w - 1u) * w;
-  const std::size_t period = 2u * w;
 
   hn::StoreU(hn::Zero(d), d, tile_scratch);
   const T* zero_ptr = tile_scratch;
@@ -198,52 +246,165 @@ HWY_NOINLINE void RealFinalize(D d,
   const T* cr = in;
   const T* ci = in + (2u * ncvec - 1u) * w;
   RealFinalizeBlock(d, zero_ptr, zero_ptr, in + w, e, w_twiddles, out, work_tile);
-
-  if (w == 4u) {
-    RealFinalizeEdges4(cr, ci, out);
-  } else {
-    double sum_dc = 0.0, sum_nyq = 0.0;
-    for (std::size_t c = 0; c < w; ++c) {
-      const double v = static_cast<double>(cr[c]);
-      sum_dc += v;
-      sum_nyq += ((c & 1u) == 0u) ? v : -v;
-    }
-    out[0u * w] = static_cast<T>(sum_dc);
-    out[1u * w] = static_cast<T>(sum_nyq);
-
-    for (std::size_t h = 1u; h < w / 2u; ++h) {
-      double re = 0.0, im = 0.0;
-      for (std::size_t c = 0; c < w; ++c) {
-        const std::size_t idx = (2u * c * h) % period;
-        const double cv = w_twiddles[2u * idx + 0u];
-        const double sv = w_twiddles[2u * idx + 1u];
-        const double v = static_cast<double>(cr[c]);
-        re += v * cv;
-        im -= v * sv;
-      }
-      out[(4u * h + 0u) * w] = static_cast<T>(re);
-      out[(4u * h + 1u) * w] = static_cast<T>(im);
-    }
-
-    for (std::size_t h = 0u; h < w / 2u; ++h) {
-      double re = 0.0, im = 0.0;
-      for (std::size_t c = 0; c < w; ++c) {
-        const std::size_t idx = (c * (2u * h + 1u)) % period;
-        const double cv = w_twiddles[2u * idx + 0u];
-        const double sv = w_twiddles[2u * idx + 1u];
-        const double v = static_cast<double>(ci[c]);
-        re += v * cv;
-        im -= v * sv;
-      }
-      out[(4u * h + 2u) * w] = static_cast<T>(re);
-      out[(4u * h + 3u) * w] = static_cast<T>(im);
-    }
-  }
+  RealFinalizeEdges(w, cr, ci, w_twiddles, out);
 
   for (std::size_t b = 1u; b < dk; ++b) {
     RealFinalizeBlock(d, in + (blk_vecs * b - 1u) * w, in + (blk_vecs * b) * w,
                       in + (blk_vecs * b + 1u) * w, e + b * e_stride, w_twiddles,
                       out + (blk_vecs * b) * w, work_tile);
+  }
+}
+
+// Whether RealFinalizeOrdered fuses finalize + forward reorder in registers
+// without introducing spills (all w=2/4 fixed-width targets, plus w=8 on
+// 32-register targets like AVX-512; excludes 16-YMM AVX2 f32 w=8 and VLA).
+template <class D>
+inline constexpr bool kFuseRealFinalizeOrdered =
+    !HWY_HAVE_SCALABLE &&
+    ((hn::MaxLanes(D{}) == 2u) || (hn::MaxLanes(D{}) == 4u) ||
+     (hn::MaxLanes(D{}) == 8u && HWY_REGISTERS >= 32));
+
+// Fused RealFinalize + forward RunReorder for w = 2, 4 (and w = 8 on 32-reg
+// ISAs), writing directly into the ascending and mirrored output segments to
+// eliminate a full-array DRAM read/write pass on large ordered real transforms.
+template <class D, typename T = hn::TFromD<D>>
+HWY_NOINLINE void RealFinalizeOrdered(D d,
+                                      std::size_t ncvec,
+                                      const T* HWY_RESTRICT in,
+                                      T* HWY_RESTRICT out,
+                                      const T* HWY_RESTRICT e,
+                                      const double* HWY_RESTRICT w_twiddles,
+                                      T* HWY_RESTRICT tile_scratch) noexcept {
+  const std::size_t w = hn::Lanes(d);
+  const std::size_t dk = ncvec / w;
+  const std::size_t seg_pairs = dk * w;
+  const std::size_t seg_scalars = 2u * seg_pairs;
+
+  // Block 0: run exact finalize + edge bins into tile_scratch + w, then scatter
+  // into segment headers/tails for bit-for-bit identity with RealFinalize+Reorder.
+  hn::StoreU(hn::Zero(d), d, tile_scratch);
+  const T* zero_ptr = tile_scratch;
+  T* blk0 = tile_scratch + w;
+  RealFinalizeBlock(d, zero_ptr, zero_ptr, in + w, e, w_twiddles, blk0, static_cast<T*>(nullptr));
+  RealFinalizeEdges(w, in, in + (2u * ncvec - 1u) * w, w_twiddles, blk0);
+
+  for (std::size_t h = 0; h < w / 2u; ++h) {
+    T* even_out = out + (2u * h) * seg_scalars;
+    hn::StoreInterleaved2(VLoad(d, blk0, 4u * h), VLoad(d, blk0, 4u * h + 1u), d, even_out);
+    T* odd_out = out + (2u * h + 1u) * seg_scalars;
+    const T* re0 = blk0 + (4u * h + 2u) * w;
+    const T* im0 = blk0 + (4u * h + 3u) * w;
+    odd_out[0] = re0[0];
+    odd_out[1] = im0[0];
+    for (std::size_t j = 1u; j < w; ++j) {
+      const std::size_t dst_pair = seg_pairs - j;
+      odd_out[2u * dst_pair] = re0[j];
+      odd_out[2u * dst_pair + 1u] = im0[j];
+    }
+  }
+
+  if constexpr (hn::MaxLanes(D{}) == 2u) {
+    if (w == 2u) {
+      T* seg0 = out;
+      T* seg1_rev = out + 2u * seg_scalars - 2u;
+      for (std::size_t b = 1u; b < dk; ++b) {
+        const T* inb = in + (4u * b - 1u) * 2u;
+        const T* eb = e + b * 4u;
+        auto r0 = VLoad(d, inb, 0u), i0 = VLoad(d, inb, 1u);
+        auto r1 = VLoad(d, inb, 2u), i1 = VLoad(d, inb, 3u);
+        Transpose2x2(d, r0, r1);
+        Transpose2x2(d, i0, i1);
+        ComplexMul(d, r1, i1, VLoad(d, eb, 0u), VLoad(d, eb, 1u), r1, i1);
+        hn::StoreInterleaved2(hn::Add(r0, r1), hn::Add(i0, i1), d, seg0 + 4u * b);
+        hn::StoreInterleaved2(hn::Reverse(d, hn::Sub(r0, r1)), hn::Reverse(d, hn::Sub(i1, i0)), d,
+                              seg1_rev - 4u * b);
+      }
+      return;
+    }
+  }
+
+  if constexpr (hn::MaxLanes(D{}) == 4u) {
+    if (w == 4u) {
+      T* seg0 = out;
+      T* seg1_rev = out + 2u * seg_scalars - 6u;
+      T* seg2 = out + 2u * seg_scalars;
+      T* seg3_rev = out + 4u * seg_scalars - 6u;
+      for (std::size_t b = 1u; b < dk; ++b) {
+        const T* inb = in + (8u * b - 1u) * 4u;
+        const T* eb = e + b * 24u;
+        auto r0 = VLoad(d, inb, 0u), i0 = VLoad(d, inb, 1u);
+        auto r1 = VLoad(d, inb, 2u), i1 = VLoad(d, inb, 3u);
+        auto r2 = VLoad(d, inb, 4u), i2 = VLoad(d, inb, 5u);
+        auto r3 = VLoad(d, inb, 6u), i3 = VLoad(d, inb, 7u);
+        Transpose4x4(d, r0, r1, r2, r3);
+        Transpose4x4(d, i0, i1, i2, i3);
+        ComplexMul(d, r1, i1, VLoad(d, eb, 0u), VLoad(d, eb, 1u), r1, i1);
+        ComplexMul(d, r2, i2, VLoad(d, eb, 2u), VLoad(d, eb, 3u), r2, i2);
+        ComplexMul(d, r3, i3, VLoad(d, eb, 4u), VLoad(d, eb, 5u), r3, i3);
+        const auto sr0 = hn::Add(r0, r2), dr0 = hn::Sub(r0, r2);
+        const auto sr1 = hn::Add(r1, r3), dr1 = hn::Sub(r3, r1);
+        const auto si0 = hn::Add(i0, i2), di0 = hn::Sub(i0, i2);
+        const auto si1 = hn::Add(i1, i3), di1 = hn::Sub(i3, i1);
+        hn::StoreInterleaved2(hn::Add(sr0, sr1), hn::Add(si0, si1), d, seg0 + 8u * b);
+        hn::StoreInterleaved2(hn::Reverse(d, hn::Sub(sr0, sr1)),
+                              hn::Reverse(d, hn::Sub(si1, si0)), d, seg3_rev - 8u * b);
+        hn::StoreInterleaved2(hn::Reverse(d, hn::Add(dr0, di1)),
+                              hn::Reverse(d, hn::Sub(dr1, di0)), d, seg1_rev - 8u * b);
+        hn::StoreInterleaved2(hn::Sub(dr0, di1), hn::Add(dr1, di0), d, seg2 + 8u * b);
+      }
+      return;
+    }
+  }
+
+  if constexpr (hn::MaxLanes(D{}) == 8u && HWY_REGISTERS >= 32) {
+    if (w == 8u) {
+      T* seg0 = out;
+      T* seg1_rev = out + 2u * seg_scalars - 14u;
+      T* seg2 = out + 2u * seg_scalars;
+      T* seg3_rev = out + 4u * seg_scalars - 14u;
+      T* seg4 = out + 4u * seg_scalars;
+      T* seg5_rev = out + 6u * seg_scalars - 14u;
+      T* seg6 = out + 6u * seg_scalars;
+      T* seg7_rev = out + 8u * seg_scalars - 14u;
+      for (std::size_t b = 1u; b < dk; ++b) {
+        const T* in0 = in + (16u * b - 1u) * 8u;
+        const T* in1 = in + (16u * b) * 8u;
+        const T* in_rest = in + (16u * b + 1u) * 8u;
+        const T* eb = e + b * 112u;
+        const T* const re_row[8] = {in0,
+                                    in_rest + 0u * 8u,  in_rest + 2u * 8u,  in_rest + 4u * 8u,
+                                    in_rest + 6u * 8u,  in_rest + 8u * 8u,  in_rest + 10u * 8u,
+                                    in_rest + 12u * 8u};
+        const T* const im_row[8] = {in1,
+                                    in_rest + 1u * 8u,  in_rest + 3u * 8u,  in_rest + 5u * 8u,
+                                    in_rest + 7u * 8u,  in_rest + 9u * 8u,  in_rest + 11u * 8u,
+                                    in_rest + 13u * 8u};
+        hn::VFromD<D> r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7;
+        LoadTranspose8x8(d, re_row, 0u, r0, r1, r2, r3, r4, r5, r6, r7);
+        LoadTranspose8x8(d, im_row, 0u, i0, i1, i2, i3, i4, i5, i6, i7);
+        ComplexMul(d, r1, i1, VLoad(d, eb, 0u),  VLoad(d, eb, 1u),  r1, i1);
+        ComplexMul(d, r2, i2, VLoad(d, eb, 2u),  VLoad(d, eb, 3u),  r2, i2);
+        ComplexMul(d, r3, i3, VLoad(d, eb, 4u),  VLoad(d, eb, 5u),  r3, i3);
+        ComplexMul(d, r4, i4, VLoad(d, eb, 6u),  VLoad(d, eb, 7u),  r4, i4);
+        ComplexMul(d, r5, i5, VLoad(d, eb, 8u),  VLoad(d, eb, 9u),  r5, i5);
+        ComplexMul(d, r6, i6, VLoad(d, eb, 10u), VLoad(d, eb, 11u), r6, i6);
+        ComplexMul(d, r7, i7, VLoad(d, eb, 12u), VLoad(d, eb, 13u), r7, i7);
+        Dft8InReg<-1>(d, r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7);
+        hn::StoreInterleaved2(r0, i0, d, seg0 + 16u * b);
+        hn::StoreInterleaved2(hn::Reverse(d, r7), hn::Reverse(d, hn::Neg(i7)), d,
+                              seg1_rev - 16u * b);
+        hn::StoreInterleaved2(r1, i1, d, seg2 + 16u * b);
+        hn::StoreInterleaved2(hn::Reverse(d, r6), hn::Reverse(d, hn::Neg(i6)), d,
+                              seg3_rev - 16u * b);
+        hn::StoreInterleaved2(r2, i2, d, seg4 + 16u * b);
+        hn::StoreInterleaved2(hn::Reverse(d, r5), hn::Reverse(d, hn::Neg(i5)), d,
+                              seg5_rev - 16u * b);
+        hn::StoreInterleaved2(r3, i3, d, seg6 + 16u * b);
+        hn::StoreInterleaved2(hn::Reverse(d, r4), hn::Reverse(d, hn::Neg(i4)), d,
+                              seg7_rev - 16u * b);
+      }
+      return;
+    }
   }
 }
 

@@ -311,7 +311,11 @@ HWY_INLINE Status TransformInternal(D d,
   const int split = (levels != 0u) ? 1 : 0;
 
   if (dir == Direction::kForward) {
-    ib = (nf_odd ? 0 : 1) ^ (ordered ? 1 : 0);
+    const bool fused_real_ord =
+        ordered && (kind == TransformKind::kReal) && kFuseRealFinalizeOrdered<D> &&
+        (w == 2u || w == 4u || w == 8u);
+    const bool do_post_reorder = ordered && !fused_real_ord;
+    ib = (nf_odd ? 0 : 1) ^ (do_post_reorder ? 1 : 0);
     if (kind == TransformKind::kReal) {
       if (split != 0) {
         if (input == buff[ib]) ib = !ib;  // the gather is a permutation
@@ -324,8 +328,18 @@ HWY_INLINE Status TransformInternal(D d,
         T* res = RunRealForwardPasses(d, nf, passes, input, buff[ib], buff[!ib], pass_twiddles);
         ib = (res == buff[0]) ? 0 : 1;
       }
-      RealFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
-      ib = !ib;
+      if constexpr (kFuseRealFinalizeOrdered<D>) {
+        if (fused_real_ord) {
+          RealFinalizeOrdered(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+          ib = !ib;
+        } else {
+          RealFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+          ib = !ib;
+        }
+      } else {
+        RealFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+        ib = !ib;
+      }
     } else {
       // The first pass reads the interleaved input itself where it can: its
       // radix allows it and, in place, it does not write over the input.
@@ -354,7 +368,7 @@ HWY_INLINE Status TransformInternal(D d,
       }
       ib = !ib;
     }
-    if (ordered) {
+    if (do_post_reorder) {
       RunReorder(d, buff[ib], buff[!ib], n, kind, Direction::kForward);
       ib = !ib;
     }

@@ -33,11 +33,13 @@ constexpr TransformKind kReal = TransformKind::kReal;
 constexpr TransformKind kComplex = TransformKind::kComplex;
 
 // float: eight lanes need N % 128 (real) or N % 64 (complex), sixteen need
-// N % 512 or N % 256.
+// N % 512 (and N > 1024 so dk >= 3, avoiding tiled finalize overhead at
+// N = 512 and 1024) or N % 256 (complex).
 constexpr Case kFloatCases[] = {
     {64, kReal, 4, 4},     {96, kReal, 4, 4},     {128, kReal, 8, 8},    {256, kReal, 8, 8},
-    {384, kReal, 8, 8},    {512, kReal, 16, 8},   {768, kReal, 8, 8},    {1024, kReal, 16, 8},
-    {32, kComplex, 4, 4},  {64, kComplex, 8, 8},  {128, kComplex, 8, 8}, {256, kComplex, 16, 8},
+    {384, kReal, 8, 8},    {512, kReal, 8, 8},    {768, kReal, 8, 8},    {1024, kReal, 8, 8},
+    {1536, kReal, 16, 8},  {2048, kReal, 16, 8},  {32, kComplex, 4, 4},  {64, kComplex, 8, 8},
+    {128, kComplex, 8, 8}, {256, kComplex, 16, 8},
 };
 
 // double: eight lanes need N % 128 (real) or N % 64 (complex), and every valid

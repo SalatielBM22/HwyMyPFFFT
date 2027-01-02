@@ -322,6 +322,96 @@ bool test_double4_n96_real_proto() {
 }
 #endif
 
+template <class D, typename T = hn::TFromD<D>>
+bool test_real_finalize_ordered(D d) {
+  namespace k = hwymypffft::HWY_NAMESPACE;
+  if constexpr (!k::kFuseRealFinalizeOrdered<D>) {
+    (void)d;
+    return true;
+  } else {
+    const std::size_t w = hn::Lanes(d);
+    if (w != 2u && w != 4u && w != 8u) return true;
+    constexpr std::size_t kMaxW = hn::MaxLanes(D{});
+    HWY_ALIGN T tile_scratch[2u * kMaxW * kMaxW + 2u * kMaxW];
+
+    for (const std::size_t dk : {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{5}}) {
+      const std::size_t ncvec = dk * w;
+      const std::size_t n = 2u * w * ncvec;
+      auto e_tw = hwy::AllocateAligned<T>(2u * ncvec * (w - 1u));
+      auto w_tw = hwy::AllocateAligned<double>(4u * w);
+      hwymypffft::detail::InitFinalizeTwiddles<T>(n, ncvec, w, e_tw.get());
+      hwymypffft::detail::InitWideTwiddles(w, w_tw.get());
+
+      for (const std::size_t misalign : {std::size_t{0}, std::size_t{1}}) {
+        std::vector<T> in_raw(n + 3u), tmp_raw(n + 3u), ref_raw(n + 3u), fused_raw(n + 3u);
+        T* in = in_raw.data() + misalign;
+        T* tmp = tmp_raw.data() + misalign;
+        T* ref = ref_raw.data() + misalign;
+        T* fused = fused_raw.data() + misalign;
+        for (std::size_t i = 0; i < n; ++i) {
+          in[i] = static_cast<T>(std::sin(0.23 * static_cast<double>(i) + 0.17) -
+                                 0.5 * std::cos(0.11 * static_cast<double>(i)));
+        }
+        k::RealFinalize(d, ncvec, in, tmp, e_tw.get(), w_tw.get(), tile_scratch);
+        k::RunReorder(d, tmp, ref, n, hwymypffft::TransformKind::kReal,
+                      hwymypffft::Direction::kForward);
+        k::RealFinalizeOrdered(d, ncvec, in, fused, e_tw.get(), w_tw.get(), tile_scratch);
+        if (std::memcmp(ref, fused, n * sizeof(T)) != 0) {
+          std::fprintf(stderr,
+                       "FAIL: RealFinalizeOrdered mismatch w=%zu dk=%zu misalign=%zu\n",
+                       w, dk, misalign);
+          return false;
+        }
+      }
+    }
+
+    // Verify TransformInternal parity (unsplit + forced split, out-of-place + in-place).
+    const std::size_t n = 16u * w * w;  // dk = 8, nf >= 4
+    const std::size_t ncvec = (n / 2u) / w;
+    const std::size_t n_sub = n / w;
+    int ifac[hwymypffft::detail::kIfacMaxSize]{};
+    hwymypffft::detail::PassGeom passes[hwymypffft::detail::kIfacMaxSize]{};
+    auto e_tw = hwy::AllocateAligned<T>(2u * ncvec * (w - 1u));
+    auto p_tw = hwy::AllocateAligned<T>(2u * ncvec + 4u);
+    auto w_tw = hwy::AllocateAligned<double>(4u * w);
+    auto scratch = hwy::AllocateAligned<T>(n);
+    std::memset(p_tw.get(), 0, (2u * ncvec + 4u) * sizeof(T));
+    hwymypffft::detail::InitFinalizeTwiddles<T>(n, ncvec, w, e_tw.get());
+    hwymypffft::detail::InitWideTwiddles(w, w_tw.get());
+    if (!hwymypffft::detail::InitRealTwiddles<T>(static_cast<int>(n_sub), p_tw.get(), ifac, w)) {
+      return false;
+    }
+    const std::size_t nf = static_cast<std::size_t>(ifac[1]);
+    hwymypffft::detail::BuildPassPlan(n_sub, ifac, false, passes);
+
+    std::vector<T> in(n), unord(n), reord(n), ord_oop(n), ord_ip(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      in[i] = static_cast<T>(std::sin(0.19 * static_cast<double>(i) + 0.4));
+    }
+    for (const std::size_t split_bytes : {static_cast<std::size_t>(-1), std::size_t{256}}) {
+      k::TransformInternal(d, in.data(), unord.data(), scratch.get(), e_tw.get(), p_tw.get(),
+                           w_tw.get(), n, ncvec, nf, passes, hwymypffft::TransformKind::kReal,
+                           hwymypffft::Direction::kForward, false, split_bytes);
+      k::RunReorder(d, unord.data(), reord.data(), n, hwymypffft::TransformKind::kReal,
+                    hwymypffft::Direction::kForward);
+      k::TransformInternal(d, in.data(), ord_oop.data(), scratch.get(), e_tw.get(), p_tw.get(),
+                           w_tw.get(), n, ncvec, nf, passes, hwymypffft::TransformKind::kReal,
+                           hwymypffft::Direction::kForward, true, split_bytes);
+      ord_ip = in;
+      k::TransformInternal(d, ord_ip.data(), ord_ip.data(), scratch.get(), e_tw.get(), p_tw.get(),
+                           w_tw.get(), n, ncvec, nf, passes, hwymypffft::TransformKind::kReal,
+                           hwymypffft::Direction::kForward, true, split_bytes);
+      if (std::memcmp(reord.data(), ord_oop.data(), n * sizeof(T)) != 0 ||
+          std::memcmp(reord.data(), ord_ip.data(), n * sizeof(T)) != 0) {
+        std::fprintf(stderr, "FAIL: TransformInternal fused real ordered mismatch w=%zu split=%zu\n",
+                     w, split_bytes);
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -330,6 +420,20 @@ int main() {
     if (!test_double4_n96_real_proto()) return 1;
   }
 #endif
+  if (!test_real_finalize_ordered(hn::CappedTag<float, 2>{}) ||
+      !test_real_finalize_ordered(hn::CappedTag<float, 4>{}) ||
+      !test_real_finalize_ordered(hn::CappedTag<double, 2>{})) {
+    return 1;
+  }
+  if constexpr (hn::MaxLanes(hn::ScalableTag<double>{}) >= 4u) {
+    if (!test_real_finalize_ordered(hn::CappedTag<double, 4>{})) return 1;
+  }
+  if constexpr (hn::MaxLanes(hn::ScalableTag<float>{}) >= 8u) {
+    if (!test_real_finalize_ordered(hn::CappedTag<float, 8>{})) return 1;
+  }
+  if constexpr (hn::MaxLanes(hn::ScalableTag<double>{}) >= 8u) {
+    if (!test_real_finalize_ordered(hn::CappedTag<double, 8>{})) return 1;
+  }
   if (!test_radix4_whole_lines(hn::CappedTag<float, 4>{}) ||
       !test_radix4_whole_lines(hn::CappedTag<double, 2>{}) ||
       !test_radix4_whole_lines(hn::ScalableTag<float>{})) {
