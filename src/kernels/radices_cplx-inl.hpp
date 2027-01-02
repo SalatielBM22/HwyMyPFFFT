@@ -272,20 +272,40 @@ HWY_NOINLINE void PassCplx6(D d,
   }
 }
 
-// Twiddle-free complex radix-8 pass (ido == 1 / idot == 2).
-// With kPairsOut, ch is the caller's interleaved array (a last pass).
-template <int kFsign, bool kPairsOut = false, class D, typename T = hn::TFromD<D>>
-HWY_NOINLINE void PassCplx8(D d,
-                            std::size_t l1,
-                            const T* HWY_RESTRICT cc,
-                            T* HWY_RESTRICT ch) noexcept {
+template <typename T>
+HWY_INLINE void PrefetchWriteLine(T* ptr) noexcept {
+#if HWY_ARCH_X86 && (defined(__GNUC__) || defined(__clang__))
+  __builtin_prefetch(ptr, 1, 3);
+#else
+  (void)ptr;
+#endif
+}
+
+template <int kFsign, bool kPairsOut, bool kPrefetch, class D, typename T = hn::TFromD<D>>
+HWY_INLINE void PassCplx8Body(D d,
+                              std::size_t l1ido,
+                              std::size_t l1ido_s,
+                              const T* HWY_RESTRICT cc,
+                              T* HWY_RESTRICT ch) noexcept {
   const std::size_t lanes = hn::Lanes(d);
-  const std::size_t l1ido = 2u * l1;
-  const std::size_t l1ido_s = l1ido * lanes;
   const auto vk8 = hn::Set(d, static_cast<T>(detail::kSqrt1_2));
   const auto vnk8 = hn::Set(d, static_cast<T>(-detail::kSqrt1_2));
 
   for (std::size_t k = 0; k < l1ido; k += 2u, cc += 16u * lanes, ch += 2u * lanes) {
+    if constexpr (kPrefetch) {
+      if (k + 2u < l1ido) {
+        T* const pf_base = ch + 2u * lanes;
+        PrefetchWriteLine(pf_base);
+        PrefetchWriteLine(pf_base + 1u * l1ido_s);
+        PrefetchWriteLine(pf_base + 2u * l1ido_s);
+        PrefetchWriteLine(pf_base + 3u * l1ido_s);
+        PrefetchWriteLine(pf_base + 4u * l1ido_s);
+        PrefetchWriteLine(pf_base + 5u * l1ido_s);
+        PrefetchWriteLine(pf_base + 6u * l1ido_s);
+        PrefetchWriteLine(pf_base + 7u * l1ido_s);
+      }
+    }
+
     const auto x0r = VLoad(d, cc, 0);
     const auto x0i = VLoad(d, cc, 1);
     const auto x1r = VLoad(d, cc, 2);
@@ -329,9 +349,11 @@ HWY_NOINLINE void PassCplx8(D d,
       const auto t4i = hn::Sub(s1r, s3r), t4r = hn::Sub(s3i, s1i);
       const auto t3r = hn::Add(s1r, s3r), t3i = hn::Add(s1i, s3i);
       StoreCplx<kPairsOut>(d, hn::Add(t2r, t3r), hn::Add(t2i, t3i), ch, 0u);
-      StoreCplx<kPairsOut>(d, AddFsign<kFsign>(t1r, t4r), AddFsign<kFsign>(t1i, t4i), ch + 2u * l1ido_s, 0u);
+      StoreCplx<kPairsOut>(d, AddFsign<kFsign>(t1r, t4r), AddFsign<kFsign>(t1i, t4i),
+                           ch + 2u * l1ido_s, 0u);
       StoreCplx<kPairsOut>(d, hn::Sub(t2r, t3r), hn::Sub(t2i, t3i), ch + 4u * l1ido_s, 0u);
-      StoreCplx<kPairsOut>(d, SubFsign<kFsign>(t1r, t4r), SubFsign<kFsign>(t1i, t4i), ch + 6u * l1ido_s, 0u);
+      StoreCplx<kPairsOut>(d, SubFsign<kFsign>(t1r, t4r), SubFsign<kFsign>(t1i, t4i),
+                           ch + 6u * l1ido_s, 0u);
     }
     {
       const auto t1r = AddFsign<kFsign>(d0r, d2i), t1i = SubFsign<kFsign>(d0i, d2r);
@@ -339,11 +361,38 @@ HWY_NOINLINE void PassCplx8(D d,
       const auto t4i = hn::Sub(d1r, d3r), t4r = hn::Sub(d3i, d1i);
       const auto t3r = hn::Add(d1r, d3r), t3i = hn::Add(d1i, d3i);
       StoreCplx<kPairsOut>(d, hn::Add(t2r, t3r), hn::Add(t2i, t3i), ch + 1u * l1ido_s, 0u);
-      StoreCplx<kPairsOut>(d, AddFsign<kFsign>(t1r, t4r), AddFsign<kFsign>(t1i, t4i), ch + 3u * l1ido_s, 0u);
+      StoreCplx<kPairsOut>(d, AddFsign<kFsign>(t1r, t4r), AddFsign<kFsign>(t1i, t4i),
+                           ch + 3u * l1ido_s, 0u);
       StoreCplx<kPairsOut>(d, hn::Sub(t2r, t3r), hn::Sub(t2i, t3i), ch + 5u * l1ido_s, 0u);
-      StoreCplx<kPairsOut>(d, SubFsign<kFsign>(t1r, t4r), SubFsign<kFsign>(t1i, t4i), ch + 7u * l1ido_s, 0u);
+      StoreCplx<kPairsOut>(d, SubFsign<kFsign>(t1r, t4r), SubFsign<kFsign>(t1i, t4i),
+                           ch + 7u * l1ido_s, 0u);
     }
   }
+}
+
+// Twiddle-free complex radix-8 pass (ido == 1 / idot == 2).
+// With kPairsOut, ch is the caller's interleaved array (a last pass).
+// On 32-register x86-64 targets (AVX-512), emits write prefetches one line
+// ahead when the 8 strided output streams alias the same 4 KiB L1d set
+// (marton78/pffft commit c60bccb).
+template <int kFsign, bool kPairsOut = false, class D, typename T = hn::TFromD<D>>
+HWY_NOINLINE void PassCplx8(D d,
+                            std::size_t l1,
+                            const T* HWY_RESTRICT cc,
+                            T* HWY_RESTRICT ch) noexcept {
+  const std::size_t lanes = hn::Lanes(d);
+  const std::size_t l1ido = 2u * l1;
+  const std::size_t l1ido_s = l1ido * lanes;
+#if HWY_ARCH_X86 && (defined(__GNUC__) || defined(__clang__))
+  if constexpr (HWY_REGISTERS >= 32) {
+    const std::size_t l1ido_bytes = l1ido_s * sizeof(T);
+    if (HWY_UNLIKELY(l1ido_bytes >= 4096u && (l1ido_bytes % 4096u) == 0u)) {
+      PassCplx8Body<kFsign, kPairsOut, true>(d, l1ido, l1ido_s, cc, ch);
+      return;
+    }
+  }
+#endif
+  PassCplx8Body<kFsign, kPairsOut, false>(d, l1ido, l1ido_s, cc, ch);
 }
 
 // One pass over l1 groups of pass.ido rows. l1 is pass.l1 when the pass covers

@@ -314,7 +314,9 @@ HWY_INLINE Status TransformInternal(D d,
     const bool fused_real_ord =
         ordered && (kind == TransformKind::kReal) && kFuseRealFinalizeOrdered<D> &&
         (w == 2u || w == 4u || w == 8u);
-    const bool do_post_reorder = ordered && !fused_real_ord;
+    const bool fused_cplx_ord =
+        ordered && (kind == TransformKind::kComplex) && kFuseCplxOrdered<D>;
+    const bool do_post_reorder = ordered && !fused_real_ord && !fused_cplx_ord;
     ib = (nf_odd ? 0 : 1) ^ (do_post_reorder ? 1 : 0);
     if (kind == TransformKind::kReal) {
       if (split != 0) {
@@ -357,14 +359,35 @@ HWY_INLINE Status TransformInternal(D d,
         RunComplexSplit<-1>(d, levels, nf, passes, tmp, buff[!ib], total_scalars, pass_twiddles,
                             from_pairs ? input : nullptr);
         ib ^= static_cast<int>(nf & 1u);
-        CplxFinalizeSplit(d, ncvec,
-                          PairsOfBlocks<T>{buff[ib], w, SplitOrder(levels, passes, ncvec)},
-                         buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+        if constexpr (kFuseCplxOrdered<D>) {
+          if (fused_cplx_ord) {
+            CplxFinalizeSplitOrdered(
+                d, ncvec, PairsOfBlocks<T>{buff[ib], w, SplitOrder(levels, passes, ncvec)},
+                buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+          } else {
+            CplxFinalizeSplit(d, ncvec,
+                              PairsOfBlocks<T>{buff[ib], w, SplitOrder(levels, passes, ncvec)},
+                              buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+          }
+        } else {
+          CplxFinalizeSplit(d, ncvec,
+                            PairsOfBlocks<T>{buff[ib], w, SplitOrder(levels, passes, ncvec)},
+                            buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+        }
       } else {
         T* res = RunComplexPasses<-1>(d, nf, passes, from_pairs ? input : tmp, buff[!ib], buff[ib],
                                       pass_twiddles, from_pairs);
         ib = (res == buff[0]) ? 0 : 1;
-        CplxFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+        if constexpr (kFuseCplxOrdered<D>) {
+          if (fused_cplx_ord) {
+            CplxFinalizeOrdered(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles,
+                                tile_scratch);
+          } else {
+            CplxFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+          }
+        } else {
+          CplxFinalize(d, ncvec, buff[ib], buff[!ib], e_twiddles, w_twiddles, tile_scratch);
+        }
       }
       ib = !ib;
     }
@@ -373,9 +396,11 @@ HWY_INLINE Status TransformInternal(D d,
       ib = !ib;
     }
   } else {
+    const bool fused_cplx_pre =
+        ordered && (kind == TransformKind::kComplex) && kFuseCplxOrdered<D>;
     ib = (nf_odd ? 1 : 0) ^ split;
     const T* pre_in = input;
-    if (ordered) {
+    if (ordered && !fused_cplx_pre) {
       if (input == buff[!ib]) ib = !ib;
       RunReorder(d, input, buff[!ib], n, kind, Direction::kBackward);
       pre_in = buff[!ib];
@@ -397,7 +422,15 @@ HWY_INLINE Status TransformInternal(D d,
         ib = (res == buff[0]) ? 0 : 1;
       }
     } else {
-      CplxPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+      if constexpr (kFuseCplxOrdered<D>) {
+        if (fused_cplx_pre) {
+          CplxPreprocessOrdered(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+        } else {
+          CplxPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+        }
+      } else {
+        CplxPreprocess(d, ncvec, pre_in, buff[ib], e_twiddles, w_twiddles, tile_scratch);
+      }
       if (split != 0) {
         RunComplexSplit<+1>(d, levels, nf, passes, buff[ib], buff[!ib], total_scalars,
                             pass_twiddles);

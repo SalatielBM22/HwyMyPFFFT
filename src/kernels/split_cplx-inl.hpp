@@ -146,7 +146,18 @@ HWY_NOINLINE void CplxFinalizeSplit(D d,
                                     const T* HWY_RESTRICT e,
                                     const double* HWY_RESTRICT w_twiddles,
                                     T* HWY_RESTRICT tile_scratch) noexcept {
-  CplxFinalizeFrom(d, ncvec, source, out, e, w_twiddles, tile_scratch);
+  CplxFinalizeFrom<false>(d, ncvec, source, out, e, w_twiddles, tile_scratch);
+}
+
+template <class D, typename T = hn::TFromD<D>>
+HWY_NOINLINE void CplxFinalizeSplitOrdered(D d,
+                                           std::size_t ncvec,
+                                           PairsOfBlocks<T> source,
+                                           T* HWY_RESTRICT out,
+                                           const T* HWY_RESTRICT e,
+                                           const double* HWY_RESTRICT w_twiddles,
+                                           T* HWY_RESTRICT tile_scratch) noexcept {
+  CplxFinalizeFrom<true>(d, ncvec, source, out, e, w_twiddles, tile_scratch);
 }
 
 }  // namespace HWY_NAMESPACE

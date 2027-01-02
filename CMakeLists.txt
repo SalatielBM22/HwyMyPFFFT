@@ -411,6 +411,16 @@ if(HWYMYPFFFT_BUILD_TESTS)
   hwymypffft_apply_compile_options(hwymypffft_bluestein)
   add_test(NAME hwymypffft_bluestein COMMAND hwymypffft_bluestein)
 
+  add_executable(hwymypffft_cplx_ordered
+    tests/test_cplx_ordered.cpp
+  )
+  target_link_libraries(hwymypffft_cplx_ordered
+    PRIVATE
+      HwyMyPFFFT::core
+  )
+  hwymypffft_apply_compile_options(hwymypffft_cplx_ordered)
+  add_test(NAME hwymypffft_cplx_ordered COMMAND hwymypffft_cplx_ordered)
+
   if(HWYMYPFFFT_BUILD_EXT)
     add_executable(hwymypffft_ext_tests
       tests/test_ext.cpp
