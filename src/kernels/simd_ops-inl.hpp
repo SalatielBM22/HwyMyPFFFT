@@ -50,13 +50,84 @@ HWY_INLINE void VStore(V v, D d, T* ptr, std::size_t vec_idx) noexcept {
   hn::StoreU(v, d, ptr + vec_idx * hn::Lanes(d));
 }
 
+// Cross-lane-free interleaved pair load/store for 256-bit x86 double vectors
+// (4 doubles = two 128-bit halves): pure Highway InterleaveLower/InterleaveUpper
+// + 128-bit LowerHalf/UpperHalf/Combine avoid vperm2f128/vinsertf128/vpermpd
+// cross-lane shuffles while staying bit-for-bit identical and unaligned-safe.
+// Preprocessor guard skips name lookup of non-scalar ops under HWY_SCALAR.
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void StoreInterleaved2Fast(V re, V im, D d, T* HWY_RESTRICT dst) noexcept {
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE && HWY_ARCH_X86
+  if constexpr (sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4) {
+    const hn::Half<D> dh;
+    const V lo = hn::InterleaveLower(d, re, im);  // [re0, im0 | re2, im2]
+    const V hi = hn::InterleaveUpper(d, re, im);  // [re1, im1 | re3, im3]
+    hn::StoreU(hn::LowerHalf(dh, lo), dh, dst);
+    hn::StoreU(hn::LowerHalf(dh, hi), dh, dst + 2u);
+    hn::StoreU(hn::UpperHalf(dh, lo), dh, dst + 4u);
+    hn::StoreU(hn::UpperHalf(dh, hi), dh, dst + 6u);
+    return;
+  }
+#endif
+  hn::StoreInterleaved2(re, im, d, dst);
+}
+
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void StoreInterleaved2RevFast(V re, V im, D d, T* HWY_RESTRICT dst) noexcept {
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE && HWY_ARCH_X86
+  if constexpr (sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4) {
+    const hn::Half<D> dh;
+    const V lo = hn::InterleaveLower(d, re, im);  // [re0, im0 | re2, im2]
+    const V hi = hn::InterleaveUpper(d, re, im);  // [re1, im1 | re3, im3]
+    hn::StoreU(hn::UpperHalf(dh, hi), dh, dst);
+    hn::StoreU(hn::UpperHalf(dh, lo), dh, dst + 2u);
+    hn::StoreU(hn::LowerHalf(dh, hi), dh, dst + 4u);
+    hn::StoreU(hn::LowerHalf(dh, lo), dh, dst + 6u);
+    return;
+  }
+#endif
+  hn::StoreInterleaved2(hn::Reverse(d, re), hn::Reverse(d, im), d, dst);
+}
+
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void LoadInterleaved2Fast(D d, const T* HWY_RESTRICT src, V& re, V& im) noexcept {
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE && HWY_ARCH_X86
+  if constexpr (sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4) {
+    const hn::Half<D> dh;
+    const V lo = hn::Combine(d, hn::LoadU(dh, src + 4u), hn::LoadU(dh, src));
+    const V hi = hn::Combine(d, hn::LoadU(dh, src + 6u), hn::LoadU(dh, src + 2u));
+    re = hn::InterleaveLower(d, lo, hi);
+    im = hn::InterleaveUpper(d, lo, hi);
+    return;
+  }
+#endif
+  hn::LoadInterleaved2(d, src, re, im);
+}
+
+template <class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
+HWY_INLINE void LoadInterleaved2RevFast(D d, const T* HWY_RESTRICT src, V& re, V& im) noexcept {
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE && HWY_ARCH_X86
+  if constexpr (sizeof(T) == 8 && HWY_MAX_LANES_D(D) == 4) {
+    const hn::Half<D> dh;
+    const V lo = hn::Combine(d, hn::LoadU(dh, src + 2u), hn::LoadU(dh, src + 6u));
+    const V hi = hn::Combine(d, hn::LoadU(dh, src), hn::LoadU(dh, src + 4u));
+    re = hn::InterleaveLower(d, lo, hi);
+    im = hn::InterleaveUpper(d, lo, hi);
+    return;
+  }
+#endif
+  hn::LoadInterleaved2(d, src, re, im);
+  re = hn::Reverse(d, re);
+  im = hn::Reverse(d, im);
+}
+
 // The (re, im) vectors i and i + 1 of a pass's input or output. With kPairs they
 // are 2 * Lanes(d) interleaved scalars, the caller's layout, at the same
 // address as the two split vectors.
 template <bool kPairs, class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
 HWY_INLINE void LoadCplx(D d, const T* ptr, std::size_t i, V& re, V& im) noexcept {
   if constexpr (kPairs) {
-    hn::LoadInterleaved2(d, ptr + i * hn::Lanes(d), re, im);
+    LoadInterleaved2Fast(d, ptr + i * hn::Lanes(d), re, im);
   } else {
     re = VLoad(d, ptr, i);
     im = VLoad(d, ptr, i + 1u);
@@ -66,7 +137,7 @@ HWY_INLINE void LoadCplx(D d, const T* ptr, std::size_t i, V& re, V& im) noexcep
 template <bool kPairs, class D, class V = hn::VFromD<D>, typename T = hn::TFromD<D>>
 HWY_INLINE void StoreCplx(D d, V re, V im, T* ptr, std::size_t i) noexcept {
   if constexpr (kPairs) {
-    hn::StoreInterleaved2(re, im, d, ptr + i * hn::Lanes(d));
+    StoreInterleaved2Fast(re, im, d, ptr + i * hn::Lanes(d));
   } else {
     VStore(re, d, ptr, i);
     VStore(im, d, ptr, i + 1u);

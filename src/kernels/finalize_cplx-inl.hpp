@@ -154,7 +154,7 @@ HWY_INLINE void StoreCplxFin(D d, V re, V im, T* HWY_RESTRICT out, std::size_t b
                              std::size_t b, std::size_t q, std::size_t dk,
                              std::size_t w) noexcept {
   if constexpr (kOrdered) {
-    hn::StoreInterleaved2(re, im, d, out + 2u * (b + q * dk) * w);
+    StoreInterleaved2Fast(re, im, d, out + 2u * (b + q * dk) * w);
   } else {
     VStore(re, d, out, base + 2u * q);
     VStore(im, d, out, base + 2u * q + 1u);
@@ -165,7 +165,7 @@ template <bool kOrdered, class D, class V, typename T = hn::TFromD<D>>
 HWY_INLINE void LoadCplxPre(D d, const T* HWY_RESTRICT in, std::size_t base, std::size_t b,
                             std::size_t q, std::size_t dk, std::size_t w, V& re, V& im) noexcept {
   if constexpr (kOrdered) {
-    hn::LoadInterleaved2(d, in + 2u * (b + q * dk) * w, re, im);
+    LoadInterleaved2Fast(d, in + 2u * (b + q * dk) * w, re, im);
   } else {
     re = VLoad(d, in, base + 2u * q);
     im = VLoad(d, in, base + 2u * q + 1u);

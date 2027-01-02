@@ -61,8 +61,15 @@ HWY_NOINLINE void RealFinalizeOrdered(D d,
   RealFinalizeEdges(w, in, in + (2u * ncvec - 1u) * w, w_twiddles, blk0);
 
   for (std::size_t h = 0; h < w / 2u; ++h) {
+    // Scalar copy for block 0 avoids narrow-store (RealFinalizeEdges) -> wide-load
+    // STLF stalls on tile_scratch while staying bit-for-bit identical.
     T* even_out = out + (2u * h) * seg_scalars;
-    hn::StoreInterleaved2(VLoad(d, blk0, 4u * h), VLoad(d, blk0, 4u * h + 1u), d, even_out);
+    const T* re_even = blk0 + (4u * h) * w;
+    const T* im_even = blk0 + (4u * h + 1u) * w;
+    for (std::size_t j = 0; j < w; ++j) {
+      even_out[2u * j] = re_even[j];
+      even_out[2u * j + 1u] = im_even[j];
+    }
     T* odd_out = out + (2u * h + 1u) * seg_scalars;
     const T* re0 = blk0 + (4u * h + 2u) * w;
     const T* im0 = blk0 + (4u * h + 3u) * w;
@@ -117,12 +124,10 @@ HWY_NOINLINE void RealFinalizeOrdered(D d,
         const auto sr1 = hn::Add(r1, r3), dr1 = hn::Sub(r3, r1);
         const auto si0 = hn::Add(i0, i2), di0 = hn::Sub(i0, i2);
         const auto si1 = hn::Add(i1, i3), di1 = hn::Sub(i3, i1);
-        hn::StoreInterleaved2(hn::Add(sr0, sr1), hn::Add(si0, si1), d, seg0 + 8u * b);
-        hn::StoreInterleaved2(hn::Reverse(d, hn::Sub(sr0, sr1)),
-                              hn::Reverse(d, hn::Sub(si1, si0)), d, seg3_rev - 8u * b);
-        hn::StoreInterleaved2(hn::Reverse(d, hn::Add(dr0, di1)),
-                              hn::Reverse(d, hn::Sub(dr1, di0)), d, seg1_rev - 8u * b);
-        hn::StoreInterleaved2(hn::Sub(dr0, di1), hn::Add(dr1, di0), d, seg2 + 8u * b);
+        StoreInterleaved2Fast(hn::Add(sr0, sr1), hn::Add(si0, si1), d, seg0 + 8u * b);
+        StoreInterleaved2RevFast(hn::Sub(sr0, sr1), hn::Sub(si1, si0), d, seg3_rev - 8u * b);
+        StoreInterleaved2RevFast(hn::Add(dr0, di1), hn::Sub(dr1, di0), d, seg1_rev - 8u * b);
+        StoreInterleaved2Fast(hn::Sub(dr0, di1), hn::Add(dr1, di0), d, seg2 + 8u * b);
       }
       return;
     }
@@ -260,14 +265,10 @@ HWY_NOINLINE void RealPreprocessOrdered(D d,
         const T* eb = e + b * 24u;
         T* outb = out + (8u * b - 1u) * 4u;
         hn::VFromD<D> r0, i0, r1, i1, r2, i2, r3, i3;
-        hn::LoadInterleaved2(d, seg0 + 8u * b, r0, i0);
-        hn::LoadInterleaved2(d, seg1_rev - 8u * b, r1, i1);
-        r1 = hn::Reverse(d, r1);
-        i1 = hn::Reverse(d, i1);
-        hn::LoadInterleaved2(d, seg2 + 8u * b, r2, i2);
-        hn::LoadInterleaved2(d, seg3_rev - 8u * b, r3, i3);
-        r3 = hn::Reverse(d, r3);
-        i3 = hn::Reverse(d, i3);
+        LoadInterleaved2Fast(d, seg0 + 8u * b, r0, i0);
+        LoadInterleaved2RevFast(d, seg1_rev - 8u * b, r1, i1);
+        LoadInterleaved2Fast(d, seg2 + 8u * b, r2, i2);
+        LoadInterleaved2RevFast(d, seg3_rev - 8u * b, r3, i3);
         const auto sr0 = hn::Add(r0, r3), dr0 = hn::Sub(r0, r3);
         const auto sr1 = hn::Add(r1, r2), dr1 = hn::Sub(r1, r2);
         const auto si0 = hn::Add(i0, i3), di0 = hn::Sub(i0, i3);

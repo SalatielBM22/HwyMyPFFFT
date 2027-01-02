@@ -11,7 +11,7 @@ The project derives from, vendors, or depends on the following permissively lice
 
 ## 2. pocketfft (Vendored, Optional `HwyMyPFFFT::ext` Only)
 - **Upstream**: [`mreineck/pocketfft`](https://github.com/mreineck/pocketfft) (`cpp` branch, commit `2b80f5e8f323e5c5f5aa8f4f579265d9c364728d`).
-- **License**: BSD 3-Clause ([third_party/pocketfft/LICENSE.md](third_party/pocketfft/LICENSE.md)); header-internal notices also record BSD 3-Clause permission from Matteo Frigo / MIT for the odd-sized DCT-IV routine (`T_dcst4`).
+- **License**: BSD 3-Clause ([third_party/pocketfft/LICENSE.md](third_party/pocketfft/LICENSE.md)); header-internal notices also record BSD 3-Clause copyright/permission for odd-sized DCT-IV (`T_dcst4`, Matteo Frigo, Steven G. Johnson, and Massachusetts Institute of Technology), `prev_good_size` search (Tan Ping Liang, Peter Bell), and integer-overflow safeguards in `good_size` (Cris Luengo).
 - **Location**: Vendored verbatim in `third_party/pocketfft/`:
   - `pocketfft_hdronly.h` (`sha256: c24d4e4ad1bc3a4b58fe658b90f3675588d5cb73787fb728e439fa1135c1fe5d`)
   - `LICENSE.md` (`sha256: a85ca13fdf90160b64a0698215868c13b74d835ad0a4e2ba44713b8c5058a056`)

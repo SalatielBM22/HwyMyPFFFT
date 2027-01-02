@@ -349,7 +349,7 @@ HWY_INLINE Status TransformInternal(D d,
       for (std::size_t k = 0; !from_pairs && k < ncvec; ++k) {
         hn::VFromD<D> re;
         hn::VFromD<D> im;
-        hn::LoadInterleaved2(d, input + 2u * k * w, re, im);
+        LoadInterleaved2Fast(d, input + 2u * k * w, re, im);
         VStore(re, d, tmp, 2u * k);
         VStore(im, d, tmp, 2u * k + 1u);
       }
@@ -463,7 +463,7 @@ HWY_INLINE Status TransformInternal(D d,
           const std::size_t pos = order.NextPosition();
           const auto re = VLoad(d, blocks, 2u * pos);
           const auto im = VLoad(d, blocks, 2u * pos + 1u);
-          hn::StoreInterleaved2(re, im, d, ordered_out + 2u * k * w);
+          StoreInterleaved2Fast(re, im, d, ordered_out + 2u * k * w);
         }
         ib = res ^ 1;
       } else {
@@ -474,7 +474,7 @@ HWY_INLINE Status TransformInternal(D d,
         for (std::size_t k = 0; !to_pairs && k < ncvec; ++k) {
           const auto re = VLoad(d, buff[ib], 2u * k);
           const auto im = VLoad(d, buff[ib], 2u * k + 1u);
-          hn::StoreInterleaved2(re, im, d, buff[ib] + 2u * k * w);
+          StoreInterleaved2Fast(re, im, d, buff[ib] + 2u * k * w);
         }
       }
     }

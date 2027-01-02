@@ -42,9 +42,9 @@ namespace detail {
                                              std::uint64_t b,
                                              std::uint64_t mod) noexcept {
 #if defined(__SIZEOF_INT128__)
-  return static_cast<std::uint64_t>(
-      (static_cast<unsigned __int128>(a % mod) * static_cast<unsigned __int128>(b % mod)) %
-      static_cast<unsigned __int128>(mod));
+  __extension__ using Uint128 = unsigned __int128;
+  return static_cast<std::uint64_t>((static_cast<Uint128>(a % mod) * static_cast<Uint128>(b % mod)) %
+                                    static_cast<Uint128>(mod));
 #else
   return MulModPortable(a, b, mod);
 #endif

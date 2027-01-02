@@ -62,14 +62,14 @@ HWY_NOINLINE Status RunReorder(D d,
         const std::size_t kk = (k / w) + (k % w) * dk;
         const auto re = VLoad(d, in, 2u * k);
         const auto im = VLoad(d, in, 2u * k + 1u);
-        hn::StoreInterleaved2(re, im, d, out + 2u * kk * w);
+        StoreInterleaved2Fast(re, im, d, out + 2u * kk * w);
       }
     } else {
       for (std::size_t k = 0; k < ncvec; ++k) {
         const std::size_t kk = (k / w) + (k % w) * dk;
         hn::VFromD<D> re;
         hn::VFromD<D> im;
-        hn::LoadInterleaved2(d, in + 2u * kk * w, re, im);
+        LoadInterleaved2Fast(d, in + 2u * kk * w, re, im);
         VStore(re, d, out, 2u * k);
         VStore(im, d, out, 2u * k + 1u);
       }
@@ -92,7 +92,7 @@ HWY_NOINLINE Status RunReorder(D d,
       for (std::size_t b = 0; b < dk; ++b) {
         const auto re = VLoad(d, in, b * blk_vecs + slot_vec);
         const auto im = VLoad(d, in, b * blk_vecs + slot_vec + 1u);
-        hn::StoreInterleaved2(re, im, d, seg_out + 2u * b * w);
+        StoreInterleaved2Fast(re, im, d, seg_out + 2u * b * w);
       }
     }
     // Odd segments 2*h + 1: mirrored order [0, M-1, M-2, ..., 1].
@@ -111,12 +111,12 @@ HWY_NOINLINE Status RunReorder(D d,
           seg_out[2u * dst_pair + 1u] = im0[j];
         }
       }
-      // Blocks 1..dk-1: contiguous reversed vector stores via Reverse + StoreInterleaved2.
+      // Blocks 1..dk-1: contiguous reversed vector stores.
       for (std::size_t b = 1u; b < dk; ++b) {
-        const auto rev_re = hn::Reverse(d, VLoad(d, in, b * blk_vecs + slot_vec));
-        const auto rev_im = hn::Reverse(d, VLoad(d, in, b * blk_vecs + slot_vec + 1u));
         const std::size_t dst_pair = seg_pairs - (b + 1u) * w + 1u;
-        hn::StoreInterleaved2(rev_re, rev_im, d, seg_out + 2u * dst_pair);
+        StoreInterleaved2RevFast(VLoad(d, in, b * blk_vecs + slot_vec),
+                                 VLoad(d, in, b * blk_vecs + slot_vec + 1u), d,
+                                 seg_out + 2u * dst_pair);
       }
     }
   } else {
@@ -127,7 +127,7 @@ HWY_NOINLINE Status RunReorder(D d,
       for (std::size_t b = 0; b < dk; ++b) {
         hn::VFromD<D> re;
         hn::VFromD<D> im;
-        hn::LoadInterleaved2(d, seg_in + 2u * b * w, re, im);
+        LoadInterleaved2Fast(d, seg_in + 2u * b * w, re, im);
         VStore(re, d, out, b * blk_vecs + slot_vec);
         VStore(im, d, out, b * blk_vecs + slot_vec + 1u);
       }
@@ -150,11 +150,11 @@ HWY_NOINLINE Status RunReorder(D d,
       // Blocks 1..dk-1
       for (std::size_t b = 1u; b < dk; ++b) {
         const std::size_t src_pair = seg_pairs - (b + 1u) * w + 1u;
-        hn::VFromD<D> rev_re;
-        hn::VFromD<D> rev_im;
-        hn::LoadInterleaved2(d, seg_in + 2u * src_pair, rev_re, rev_im);
-        VStore(hn::Reverse(d, rev_re), d, out, b * blk_vecs + slot_vec);
-        VStore(hn::Reverse(d, rev_im), d, out, b * blk_vecs + slot_vec + 1u);
+        hn::VFromD<D> re;
+        hn::VFromD<D> im;
+        LoadInterleaved2RevFast(d, seg_in + 2u * src_pair, re, im);
+        VStore(re, d, out, b * blk_vecs + slot_vec);
+        VStore(im, d, out, b * blk_vecs + slot_vec + 1u);
       }
     }
   }
