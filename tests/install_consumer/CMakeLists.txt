@@ -39,6 +39,12 @@ if(CONSUMER_PFFASTCONV)
   endif()
 endif()
 
+option(CONSUMER_EXT "Also build the ext consumer (needs HwyMyPFFFT::ext)" OFF)
+if(CONSUMER_EXT)
+  add_executable(consumer_ext ext.cpp)
+  target_link_libraries(consumer_ext PRIVATE HwyMyPFFFT::ext)
+endif()
+
 # A plugin or a language binding links the static library into a shared one.
 add_library(consumer_shared SHARED main.cpp)
 target_link_libraries(consumer_shared PRIVATE HwyMyPFFFT::hwymypffft)

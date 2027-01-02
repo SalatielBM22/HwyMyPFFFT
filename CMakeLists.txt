@@ -17,6 +17,7 @@ option(HWYMYPFFFT_BUILD_BENCHMARKS "Build single-process interleaved benchmarks"
 option(HWYMYPFFFT_BUILD_C_API "Build thin extern \"C\" ABI wrapper" ON)
 option(HWYMYPFFFT_BUILD_PFFFT_COMPAT "Build HwyMyPFFFT::pffft, the pffft.h API" ON)
 option(HWYMYPFFFT_BUILD_PFFASTCONV "Build HwyMyPFFFT::pffastconv (needs the pffft.h API)" ON)
+option(HWYMYPFFFT_BUILD_EXT "Build optional HwyMyPFFFT::ext (ND, DCT/DST I-IV, Hartley, long double via pocketfft)" OFF)
 option(HWYMYPFFFT_ENABLE_SVE "Also build the SVE2_128, SVE2 and SVE targets on ARM64" OFF)
 option(HWYMYPFFFT_ENABLE_SANITIZERS "Enable ASan + UBSan on GCC/Clang" OFF)
 option(HWYMYPFFFT_INSTALL "Install the library, its CMake package and Highway"
@@ -119,6 +120,34 @@ function(hwymypffft_apply_compile_options target_name)
 endfunction()
 
 hwymypffft_apply_compile_options(hwymypffft_core)
+
+# Optional decoupled extension library (ND, DCT/DST I-IV, Hartley, long double)
+# backed privately by vendored mreineck/pocketfft (2b80f5e8, BSD-3-Clause).
+# Never linked by hwymypffft_core.
+if(HWYMYPFFFT_BUILD_EXT)
+  add_library(hwymypffft_ext STATIC
+    src/ext/ext_f32_f64.cpp
+    src/ext/ext_long_double.cpp
+  )
+  add_library(HwyMyPFFFT::ext ALIAS hwymypffft_ext)
+  set_target_properties(hwymypffft_ext PROPERTIES
+    EXPORT_NAME ext
+    POSITION_INDEPENDENT_CODE ON
+  )
+  target_include_directories(hwymypffft_ext
+    PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+  )
+  target_include_directories(hwymypffft_ext SYSTEM PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/pocketfft
+  )
+  target_link_libraries(hwymypffft_ext PUBLIC hwymypffft_core)
+  target_compile_features(hwymypffft_ext PUBLIC cxx_std_20)
+  hwymypffft_apply_compile_options(hwymypffft_ext)
+endif()
 
 # Upstream's own API (pffft.h, pffft_double.h, pffft.hpp) over Plan<T>. It has
 # upstream's symbol names, so a binary links this or upstream PFFFT, not both.
@@ -381,6 +410,18 @@ if(HWYMYPFFFT_BUILD_TESTS)
   )
   hwymypffft_apply_compile_options(hwymypffft_bluestein)
   add_test(NAME hwymypffft_bluestein COMMAND hwymypffft_bluestein)
+
+  if(HWYMYPFFFT_BUILD_EXT)
+    add_executable(hwymypffft_ext_tests
+      tests/test_ext.cpp
+    )
+    target_link_libraries(hwymypffft_ext_tests
+      PRIVATE
+        HwyMyPFFFT::ext
+    )
+    hwymypffft_apply_compile_options(hwymypffft_ext_tests)
+    add_test(NAME hwymypffft_ext_tests COMMAND hwymypffft_ext_tests)
+  endif()
 endif()
 
 if(HWYMYPFFFT_BUILD_BENCHMARKS)

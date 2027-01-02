@@ -14,7 +14,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# compat/include and compat/upstream hold upstream's files, verbatim, under upstream's own notices.
+# compat/include, compat/upstream and third_party/pocketfft hold verbatim
+# upstream files under their own copyright and license notices.
 FOLDERS = ("include", "src", "tests", "bench", "compat/src")
 SUFFIXES = {".h", ".c", ".hpp", ".cpp"}
 HEADER_LINES = 5
