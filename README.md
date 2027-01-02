@@ -6,10 +6,11 @@
 
 A C++20 port of [PFFFT](https://github.com/marton78/pffft) with the hand-written intrinsics replaced by [Google Highway](https://github.com/google/highway). One binary holds kernels for several SIMD targets and picks one at run time: SSE2 to AVX-512 on x86-64, NEON on ARM64.
 
-- Real and complex transforms, `float` and `double`, sizes 2^a·3^b·5^c from 16 (complex) or 32 (real) up.
+- Real and complex transforms, `float` and `double`: native Highway 5-smooth `Plan<T>` (`2^a·3^b·5^c`, multiples of 16 complex / 32 real) and arbitrary-length zero-allocation `GeneralPlan<T>` (Smooth × Prime fused-chirp and Bluestein over `Plan<T>`).
 - Convolution on the unordered (SIMD-internal) spectrum layout, as in PFFFT.
-- No heap allocation in transform calls, and no alignment required beyond that of the scalar type.
-- C++ API with a C wrapper, and [`pffft.h` itself](#replacing-pffft) for programs written for PFFFT.
+- Strict real-time core (`HwyMyPFFFT::core`, alias `HwyMyPFFFT::hwymypffft`): `noexcept`, zero heap allocation during transforms, zero mutex, zero `std::complex`, and no alignment required beyond that of the scalar type.
+- Optional decoupled extension target (`HwyMyPFFFT::ext`, `HWYMYPFFFT_BUILD_EXT=ON`) over vendored `third_party/pocketfft`: arbitrary-rank ND `c2c`/`r2c`/`c2r` (delegating 5-smooth `float`/`double` axes to `HwyMyPFFFT::core`), DCT/DST types I–IV, genuine/separable Hartley, and `long double`.
+- C++20 API with a C wrapper, and [`pffft.h` itself](#replacing-pffft) for programs written for PFFFT.
 
 ## Speed against PFFFT
 
@@ -105,11 +106,12 @@ cmake --build build -j
 cmake --install build --prefix /opt/hwymypffft
 ```
 
-This installs the library, its headers, the license and the Highway it was built against. The CMake package can be moved; Highway's `libhwy.pc` records the `CMAKE_INSTALL_PREFIX` given at configure time, so set it there if you use pkg-config. A project then uses `find_package(HwyMyPFFFT CONFIG REQUIRED)`, links `HwyMyPFFFT::hwymypffft` (or `HwyMyPFFFT::pffft`) and is configured with `-DCMAKE_PREFIX_PATH=/opt/hwymypffft`. [`tests/install_consumer`](tests/install_consumer) is a complete example.
+This installs the library, its headers, the license notices and the Highway it was built against. The CMake package can be moved; Highway's `libhwy.pc` records the `CMAKE_INSTALL_PREFIX` given at configure time, so set it there if you use pkg-config. A project then uses `find_package(HwyMyPFFFT CONFIG REQUIRED)`, links `HwyMyPFFFT::core` or `HwyMyPFFFT::hwymypffft` (and optionally `HwyMyPFFFT::ext` when built with `-DHWYMYPFFFT_BUILD_EXT=ON`, or `HwyMyPFFFT::pffft`) and is configured with `-DCMAKE_PREFIX_PATH=/opt/hwymypffft`. [`tests/install_consumer`](tests/install_consumer) is a complete example.
 
 ## Using it
 
-- **Sizes.** Up to 2^26, prime factors 2, 3 and 5 only; real transforms take multiples of 32, complex ones multiples of 16. `is_valid_transform_size(n, kind)` tells.
+- **Sizes (`Plan<T>` vs `GeneralPlan<T>`).** `Plan<T>` handles native 5-smooth sizes up to 2^26 (prime factors 2, 3 and 5; multiples of 32 real, 16 complex — `is_valid_transform_size` / `next_valid_transform_size`). `GeneralPlan<T>` handles arbitrary lengths (`1 <= N <= 2^26` when padded `M <= 2^26`) via native delegation, Smooth × Prime fused-chirp, or zero-alloc Bluestein, using standard Hermitian `2·(N/2 + 1)` real spectra.
+- **Optional extensions (`HwyMyPFFFT::ext`).** Enable `-DHWYMYPFFFT_BUILD_EXT=ON` and include `"hwymypffft/ext/ext.hpp"` for ND `c2c_nd`/`r2c_nd`/`c2r_nd` (hybrid `core` 5-smooth delegation + vendored `pocketfft`), `dct_nd`/`dst_nd` (types I–IV), `hartley_nd` (genuine and separable), and `long double`. `HwyMyPFFFT::core` never depends on `pocketfft`.
 - **Buffers.** `N` scalars for real data, `2N` interleaved scalars for complex data.
 - **Scaling.** Transforms are unscaled: backward after forward multiplies by `N`.
 - **Ordered and unordered.** `transform_ordered` gives the usual bin order. `transform_unordered` skips the reordering and gives a layout that depends on the SIMD width; use it for convolution, and `reorder` to convert.
@@ -149,6 +151,7 @@ Two things its header does not say, both true of upstream's build as well:
 | `HWYMYPFFFT_BUILD_C_API` | `ON` | The C wrapper. |
 | `HWYMYPFFFT_BUILD_PFFFT_COMPAT` | `ON` | `HwyMyPFFFT::pffft`, the `pffft.h` API. |
 | `HWYMYPFFFT_BUILD_PFFASTCONV` | `ON` | `HwyMyPFFFT::pffastconv`; needs the one above. |
+| `HWYMYPFFFT_BUILD_EXT` | `OFF` | Optional `HwyMyPFFFT::ext` (ND, DCT/DST I–IV, Hartley, `long double`) over vendored `third_party/pocketfft`. |
 | `HWYMYPFFFT_INSTALL` | `ON` at top level | Install rules, for the library and Highway. `OFF` when another project includes this one. |
 | `HWYMYPFFFT_BUILD_TESTS`, `HWYMYPFFFT_BUILD_BENCHMARKS` | `ON` | Both also download upstream PFFFT. |
 | `HWYMYPFFFT_ENABLE_SANITIZERS` | `OFF` | ASan + UBSan. |
@@ -167,13 +170,13 @@ cmake --build build-rel -j
 ctest --test-dir build-rel --output-on-failure
 ```
 
-The tests compare results with upstream PFFFT in both precisions and check the error contracts, allocation-free execution and shared plans. `scripts/verify_oracle_mpmath.py` compares against a 169-bit DFT, and `scripts/audit_asm.py` inspects the hot loops in the machine code.
+The tests compare results with upstream PFFFT in both precisions and check the error contracts, allocation-free execution, Bluestein/Smooth×Prime parity, optional `ext` transforms and shared plans. `scripts/verify_oracle_mpmath.py` compares against a 199-bit `mpmath` reference oracle (including 53/64/113-bit `long double` via lossless C99 hex-float parsing), and `scripts/audit_asm.py` inspects the hot loops in `libhwymypffft_core.a`.
 
-- [Architecture](docs/ARCHITECTURE.md): layout, dispatch, memory and threads
+- [Architecture](docs/ARCHITECTURE.md): layout, target separation, dispatch, memory and threads
 - [Benchmarks](docs/benchmarks/README.md): method and results
 - [Assembly audit](docs/AUDIT.md): what is gated and what is not
-- [Contributing](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md)
+- [Third-party notices](THIRD_PARTY_NOTICES.md), [Contributing](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md)
 
 ## License
 
-BSD 3-Clause, keeping the notices of PFFFT (Julien Pommier, Márton Danóczy, Hayati Ayguen, Dario Mambro) and FFTPACK. See [LICENSE](LICENSE).
+BSD 3-Clause, keeping the notices of PFFFT (Julien Pommier, Márton Danóczy, Hayati Ayguen, Dario Mambro) and FFTPACK. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

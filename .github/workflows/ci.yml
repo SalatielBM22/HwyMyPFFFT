@@ -50,7 +50,8 @@ jobs:
       - name: Configure (Release, Dynamic Dispatch)
         run: |
           cmake -S . -B build-rel -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_BUILD_TYPE=Release \
+            -DHWYMYPFFFT_BUILD_EXT=ON
 
       - name: Build
         run: cmake --build build-rel -j
@@ -61,11 +62,12 @@ jobs:
       - name: Test the scripts
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
-      - name: Compare against the 169-bit reference DFT
+      - name: Compare against the 199-bit reference DFT/R2R/ND oracle
         run: >
           python3 scripts/verify_oracle_mpmath.py
           --parity-bin build-rel/hwymypffft_parity
           --bluestein-bin build-rel/hwymypffft_bluestein
+          --ext-bin build-rel/hwymypffft_ext_tests
 
       - name: Build the README quick start (C++ and C projects)
         run: python3 scripts/check_quickstart.py --highway build-rel/_deps/highway-src
@@ -101,7 +103,10 @@ jobs:
           llvm-objdump --version
 
       - name: Configure (Release, Dynamic Dispatch)
-        run: cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: |
+          cmake -S . -B build-rel -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DHWYMYPFFFT_BUILD_EXT=ON
 
       - name: Build
         run: cmake --build build-rel -j
@@ -109,11 +114,12 @@ jobs:
       - name: Run CTest
         run: ctest --test-dir build-rel --output-on-failure
 
-      - name: Compare against the 169-bit reference DFT
+      - name: Compare against the 199-bit reference DFT/R2R/ND oracle
         run: >
           python3 scripts/verify_oracle_mpmath.py
           --parity-bin build-rel/hwymypffft_parity
           --bluestein-bin build-rel/hwymypffft_bluestein
+          --ext-bin build-rel/hwymypffft_ext_tests
 
       - name: Audit NEON hot-loop assembly
         run: |
@@ -143,7 +149,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends ninja-build g++
 
       - name: Configure (Release, Dynamic Dispatch)
-        run: cmake -S . -B build-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: |
+          cmake -S . -B build-gcc -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DHWYMYPFFFT_BUILD_EXT=ON
 
       - name: Build
         run: cmake --build build-gcc -j
@@ -168,7 +177,8 @@ jobs:
         run: |
           cmake -S . -B build-rv -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE=cmake/riscv64-linux-gnu.cmake \
-            -DHWYMYPFFFT_BUILD_BENCHMARKS=OFF
+            -DHWYMYPFFFT_BUILD_BENCHMARKS=OFF \
+            -DHWYMYPFFFT_BUILD_EXT=ON
 
       - name: Build
         run: cmake --build build-rv -j
@@ -211,6 +221,7 @@ jobs:
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DHWYMYPFFFT_BUILD_BENCHMARKS=OFF \
+            -DHWYMYPFFFT_BUILD_EXT=ON \
             -DCMAKE_C_FLAGS="$WASM_FLAGS" -DCMAKE_CXX_FLAGS="$WASM_FLAGS" \
             -DCMAKE_EXE_LINKER_FLAGS="-fexceptions -pthread -sPTHREAD_POOL_SIZE=8 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1"
 
@@ -292,7 +303,8 @@ jobs:
         run: |
           cmake -S . -B build-asan -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DHWYMYPFFFT_ENABLE_SANITIZERS=ON
+            -DHWYMYPFFFT_ENABLE_SANITIZERS=ON \
+            -DHWYMYPFFFT_BUILD_EXT=ON
 
       - name: Build
         run: cmake --build build-asan -j
@@ -314,7 +326,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure (Visual Studio generator)
-        run: cmake -S . -B build
+        run: cmake -S . -B build -DHWYMYPFFFT_BUILD_EXT=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -333,7 +345,7 @@ jobs:
         run: clang++ --version
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHWYMYPFFFT_BUILD_EXT=ON
 
       - name: Build
         run: cmake --build build --parallel

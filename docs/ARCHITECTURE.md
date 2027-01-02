@@ -6,21 +6,30 @@ A direct port of [`marton78/pffft`](https://github.com/marton78/pffft) at commit
 
 | Here | What it does | Upstream |
 | :--- | :--- | :--- |
-| `include/hwymypffft/{plan,spectrum,error,hwymypffft}.hpp`, `c_api.h` | Public C++20 API and C wrapper | `include/pffft/` |
+| `include/hwymypffft/{plan,bluestein,spectrum,error,hwymypffft}.hpp`, `c_api.h` | Public C++20 core API and C wrapper (zero `<complex>`) | `include/pffft/` + HwyMyPFFFT additions |
 | `src/plan_setup.hpp` | Factorization, twiddle tables, pass geometry | `src/pffft_common.c` |
+| `src/bluestein*.{hpp,cpp}` | `GeneralPlan<T>`: zero-alloc Bluestein & Smooth × Prime fused-chirp over `Plan<T>` | HwyMyPFFFT original (Knopp et al. 2026) |
 | `src/kernels/simd_ops-inl.hpp` | Complex arithmetic, loads and stores, transposes | `src/simd/` |
 | `src/kernels/radices_cplx-inl.hpp` | Complex passes: radix 2, 3, 5, 6, 8, and the loop over passes | `passf*` / `passb*` |
 | `src/kernels/radices_cplx4-inl.hpp` | Complex radix 4, which can read or write interleaved data | `passf4` / `passb4`, `split_top4_il_ps` |
 | `src/kernels/split_cplx-inl.hpp` | Long complex transforms, block by block | `cfft_split_ps` |
 | `src/kernels/split_real-inl.hpp` | Long real transforms, block by block | `rfft_split_ps` |
 | `src/kernels/radices_real*-inl.hpp` | Real passes, forward and backward | `radf*` / `radb*` |
-| `src/kernels/finalize*-inl.hpp` | Final combine and initial split across lanes | finalize / preprocess |
+| `src/kernels/finalize*-inl.hpp` | Final combine and initial split across lanes (incl. fused ordered real finalize & NEON `Double4Pair` `N=96`) | finalize / preprocess |
 | `src/kernels/reorder-inl.hpp` | Ordered and unordered layouts | `pffft_zreorder` |
-| `src/kernels/convolve-inl.hpp` | Spectral multiply, with the real DC/Nyquist fix-up | `zconvolve_*` |
+| `src/kernels/convolve-inl.hpp` | Spectral multiply, with single-write vector block 0 and 32-reg `KB=2` unroll | `zconvolve_*` |
 | `src/kernels/zero_phase-inl.hpp` | Zero-phase conversion and multiply | `zconvert_zp`, `zconvolve_zp` |
-| `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp` | Per-target entry points, dispatch, `Plan<T>` | `pffft_dispatch.*`, `src/variants/` |
+| `src/pffft_hwy-inl.hpp`, `src/pffft_hwy.cpp`, `src/c_api.cpp` | Per-target entry points, dispatch, `Plan<T>`, C ABI | `pffft_dispatch.*`, `src/variants/` |
+| `include/hwymypffft/ext/{ext,nd,r2r}.hpp`, `src/ext/*` | Optional `HwyMyPFFFT::ext`: ND (hybrid `core` 5-smooth delegation), DCT/DST I–IV, Hartley, `long double` | Over vendored `third_party/pocketfft` |
+| `third_party/pocketfft/` | Verbatim `mreineck/pocketfft` (`2b80f5e8`, BSD-3-Clause), private to `HwyMyPFFFT::ext` | `mreineck/pocketfft` |
 | `compat/include/pffft/`, `compat/src/` | `HwyMyPFFFT::pffft`: upstream's headers, verbatim, over `Plan<T>` | `pffft.h` |
 | `compat/upstream/` | `HwyMyPFFFT::pffastconv`: upstream's source, verbatim, over the library above | `pffastconv.c` |
+
+## Target separation and ABI boundaries
+
+- **`HwyMyPFFFT::core` (`libhwymypffft_core.a`)**: strictly real-time (`noexcept`, zero heap allocations during execution, zero `std::mutex`, zero `std::complex`, zero `pocketfft` dependency). Links only Google Highway. `HwyMyPFFFT::hwymypffft` is an `INTERFACE` target forwarding solely to `HwyMyPFFFT::core` for backward compatibility.
+- **`HwyMyPFFFT::ext` (`libhwymypffft_ext.a`, gated by `HWYMYPFFFT_BUILD_EXT=OFF`)**: optional target linking `HwyMyPFFFT::core` and privately wrapping vendored `third_party/pocketfft` (`SYSTEM PRIVATE`, never exposed in public headers, never compiled with `POCKETFFT_NO_EXCEPTIONS` which calls `std::abort()`). All C++ exceptions are caught and mapped to `Status` (`kAllocationFailed`, `kInvalidArgument`, `kInternalError`). `ext_long_double.cpp` enables `POCKETFFT_NO_VECTORS` for portable 53/64/113-bit `long double`.
+- **Forward compatibility (`Double64`)**: no public header in `core` or `ext` includes `<complex>` or uses `std::complex<T>` (ISO C++20 `[complex.numbers.general]/2` leaves non-standard specializations unspecified). All complex buffers use raw interleaved `T*` arrays.
 
 ## Width and dispatch
 
@@ -77,9 +86,8 @@ Creating, moving or destroying a plan needs exclusive access; everything else ma
 
 Measured against upstream on hosted runners ([results](benchmarks/README.md), [five-CPU snapshot](benchmarks/snapshots/2026-12-23/README.md)):
 
-- Large real transforms, most in `double`: the hosted results predate the block splitting of real transforms (pull request 17) and have not been re-measured since.
+- Large real transforms (`N = 1M`), most in `double`.
 - Complex `float` against the eight-lane kernels upstream added after the ported commit: on one AVX-512 Xeon, the newest upstream (`c136dfb`) was still up to 1.4× faster at 4096 to 65536 points.
-- Convolution at `N = 64`.
-- `float` on the SSE targets, and `double` where the Highway vector is narrower than upstream's.
+- `float` on the SSE targets, and `double` where the Highway vector is narrower than upstream's (except ARM64 NEON `N = 96` real `double`, which uses the isolated `Double4Pair` path).
 
-[`JuliaMath/FFTL.jl`](https://github.com/JuliaMath/FFTL.jl) was studied for ideas; no code or technique from it is in this library. Two remain untried: radix-8 in the middle passes on ARM, and `FCMLA`, which needs another data layout.
+[`JuliaMath/FFTL.jl`](https://github.com/JuliaMath/FFTL.jl) / Knopp et al. (2026) was studied clean-room: the Smooth × Prime fused-chirp Bluestein decomposition is implemented from first principles in `src/bluestein.cpp`; radix-8 in middle passes on ARM and `FCMLA` remain untried.

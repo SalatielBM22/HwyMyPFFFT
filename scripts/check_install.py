@@ -65,6 +65,7 @@ def main() -> int:
     c_api = cache_value(args.build, "HWYMYPFFFT_BUILD_C_API") != "OFF"
     compat = cache_value(args.build, "HWYMYPFFFT_BUILD_PFFFT_COMPAT") != "OFF"
     fastconv = compat and cache_value(args.build, "HWYMYPFFFT_BUILD_PFFASTCONV") != "OFF"
+    ext = cache_value(args.build, "HWYMYPFFFT_BUILD_EXT") == "ON"
     with tempfile.TemporaryDirectory() as tmp:
         prefix, build = pathlib.Path(tmp) / "prefix", pathlib.Path(tmp) / "consumer"
         run(["cmake", "--install", args.build, "--prefix", prefix])
@@ -73,6 +74,15 @@ def main() -> int:
             print(f"FAIL: installed files of another project: {sorted(found)[:5]}")
             return 1
         problems = bundled_highway_problems(prefix)
+        pocketfft_lic = prefix / "share" / "licenses" / "pocketfft" / "LICENSE.md"
+        if ext and not pocketfft_lic.is_file():
+            problems.append("HwyMyPFFFT::ext is installed without pocketfft LICENSE.md")
+        if not ext and pocketfft_lic.exists():
+            problems.append("pocketfft LICENSE.md installed when HWYMYPFFFT_BUILD_EXT=OFF")
+        if not ext and (prefix / "include" / "hwymypffft" / "ext").exists():
+            problems.append("ext headers installed when HWYMYPFFFT_BUILD_EXT=OFF")
+        if any(p.name == "pocketfft_hdronly.h" for p in prefix.rglob("*")):
+            problems.append("private pocketfft_hdronly.h was installed")
         if problems:
             print(f"FAIL: {'; '.join(problems)}")
             return 1
@@ -87,6 +97,7 @@ def main() -> int:
              f"-DCONSUMER_C={'ON' if c_api else 'OFF'}",
              f"-DCONSUMER_PFFFT={'ON' if compat else 'OFF'}",
              f"-DCONSUMER_PFFASTCONV={'ON' if fastconv else 'OFF'}",
+             f"-DCONSUMER_EXT={'ON' if ext else 'OFF'}",
              "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF"])
         highway = pathlib.Path(cache_value(build, "hwy_DIR")).resolve()
         if not highway.is_relative_to(prefix.resolve()):
@@ -96,6 +107,7 @@ def main() -> int:
         names = ["consumer_cpp", "consumer_core"] + ["consumer_c"] * c_api
         names += ["consumer_pffft", "consumer_pffft_cpp"] * compat
         names += ["consumer_pffastconv"] * fastconv
+        names += ["consumer_ext"] * ext
         for name in names:
             print(f"OK {name}: {run([build / name]).strip()}")
         print("OK consumer_shared: built")

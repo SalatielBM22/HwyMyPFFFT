@@ -17,6 +17,7 @@ enum class Status : std::uint8_t {
   kNotImplemented = 7,
   kPlanBusy = 8,
   kInvalidArgument = 9,
+  kInternalError = 10,
 };
 
 [[nodiscard]] constexpr const char* status_message(Status status) noexcept {
@@ -41,6 +42,8 @@ enum class Status : std::uint8_t {
       return "another thread is using the plan's internal buffer; pass your own scratch, or reorder into a separate output";
     case Status::kInvalidArgument:
       return "transform kind or direction is not one of the enumerators";
+    case Status::kInternalError:
+      return "unexpected internal backend error";
   }
   return "unknown status";
 }
