@@ -25,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 
 ### Changed
 
+- Ordered complex transforms fuse `CplxFinalize`/`CplxFinalizeSplit` and `CplxPreprocess` with `RunReorder` (`CplxFinalizeOrdered`, `CplxFinalizeSplitOrdered`, `CplxPreprocessOrdered`) on fixed-width 2, 4, and 16-lane tiers (and 8-lane tiers on 32-register targets), eliminating the separate full-array reorder pass with bit-for-bit identical results.
+- `PassCplx8` emits L1d set-aliasing write prefetches on 32-register x86-64 (AVX-512) targets when `l1ido * lanes * sizeof(T)` is a 4 KiB multiple.
 - On 16-lane AVX-512 targets, real `float` plans for `N = 512` and `N = 1024` (`dk <= 2`) dispatch to the 8-lane EVEX256 in-register finalize tier instead of the 16-lane L1-tiled finalize path.
 - Ordered forward real transforms fuse finalize and reorder (`RealFinalizeOrdered`) on fixed-width 2-lane and 4-lane tiers (and 8-lane tiers on 32-register targets), writing directly into ordered output segments with bit-for-bit identical results and zero extra full-array reorder pass.
 - Isolated AArch64 NEON prototype for `N = 96` real `double` transforms using a logical 4-lane Highway vector pair (`2 × CappedTag<double, 2>`, `HWY_ARCH_ARM_A64 && (HWY_TARGET & HWY_ALL_NEON) != 0`, never enabled on x86-64 SSE* or SVE2_128), reducing `n_sub` from 48 (3 passes) to 24 (2 passes `[4, 6]`) with `RealFinalizeEdges4` and 64-byte interleaved reorder.

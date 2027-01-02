@@ -140,17 +140,49 @@ struct PairsInOrder {
   HWY_INLINE const T* Pair(std::size_t k) const noexcept { return in + k * scalars; }
 };
 
+// Fixed-width targets fuse CplxFinalize/CplxPreprocess with ordered reorder
+// without spilling: w = 2, 4, 16 on all targets, and w = 8 on >=32-reg ISAs
+// (excludes 16-YMM AVX2 f32 W=8 to keep spill_budget.json untouched).
+template <class D>
+inline constexpr bool kFuseCplxOrdered =
+    (HWY_TARGET != HWY_SCALAR) && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE &&
+    (hn::MaxLanes(D{}) == 2u || hn::MaxLanes(D{}) == 4u || hn::MaxLanes(D{}) == 16u ||
+     (hn::MaxLanes(D{}) == 8u && HWY_REGISTERS >= 32));
+
+template <bool kOrdered, class D, class V, typename T = hn::TFromD<D>>
+HWY_INLINE void StoreCplxFin(D d, V re, V im, T* HWY_RESTRICT out, std::size_t base,
+                             std::size_t b, std::size_t q, std::size_t dk,
+                             std::size_t w) noexcept {
+  if constexpr (kOrdered) {
+    hn::StoreInterleaved2(re, im, d, out + 2u * (b + q * dk) * w);
+  } else {
+    VStore(re, d, out, base + 2u * q);
+    VStore(im, d, out, base + 2u * q + 1u);
+  }
+}
+
+template <bool kOrdered, class D, class V, typename T = hn::TFromD<D>>
+HWY_INLINE void LoadCplxPre(D d, const T* HWY_RESTRICT in, std::size_t base, std::size_t b,
+                            std::size_t q, std::size_t dk, std::size_t w, V& re, V& im) noexcept {
+  if constexpr (kOrdered) {
+    hn::LoadInterleaved2(d, in + 2u * (b + q * dk) * w, re, im);
+  } else {
+    re = VLoad(d, in, base + 2u * q);
+    im = VLoad(d, in, base + 2u * q + 1u);
+  }
+}
+
 // `source.Pair(k)` returns the k-th pair and is called once per k, in order:
 // PairsInOrder for an array, a cursor over a split transform's blocks otherwise.
 // Inlined into one named kernel per source, so the audit sees each.
-template <class D, class Source, typename T = hn::TFromD<D>>
+template <bool kOrdered = false, class D, class Source, typename T = hn::TFromD<D>>
 HWY_INLINE void CplxFinalizeFrom(D d,
-                                   std::size_t ncvec,
-                                   Source source,
-                                   T* HWY_RESTRICT out,
-                                   const T* HWY_RESTRICT e,
-                                   const double* HWY_RESTRICT w_twiddles,
-                                   T* HWY_RESTRICT tile_scratch) noexcept {
+                                 std::size_t ncvec,
+                                 Source source,
+                                 T* HWY_RESTRICT out,
+                                 const T* HWY_RESTRICT e,
+                                 const double* HWY_RESTRICT w_twiddles,
+                                 T* HWY_RESTRICT tile_scratch) noexcept {
   const std::size_t w = hn::Lanes(d);
   if (w == 1u) {
     for (std::size_t k = 0; k < ncvec; ++k) {
@@ -174,10 +206,8 @@ HWY_INLINE void CplxFinalizeFrom(D d,
       Transpose2x2(d, r0, r1);
       Transpose2x2(d, i0, i1);
       ComplexMul(d, r1, i1, VLoad(d, e, eb + 0u), VLoad(d, e, eb + 1u), r1, i1);
-      VStore(hn::Add(r0, r1), d, out, base + 0u);
-      VStore(hn::Add(i0, i1), d, out, base + 1u);
-      VStore(hn::Sub(r0, r1), d, out, base + 2u);
-      VStore(hn::Sub(i0, i1), d, out, base + 3u);
+      StoreCplxFin<kOrdered>(d, hn::Add(r0, r1), hn::Add(i0, i1), out, base, b, 0u, dk, w);
+      StoreCplxFin<kOrdered>(d, hn::Sub(r0, r1), hn::Sub(i0, i1), out, base, b, 1u, dk, w);
     }
     return;
   }
@@ -205,14 +235,10 @@ HWY_INLINE void CplxFinalizeFrom(D d,
       const auto sr1 = hn::Add(r1, r3), dr1 = hn::Sub(r1, r3);
       const auto si0 = hn::Add(i0, i2), di0 = hn::Sub(i0, i2);
       const auto si1 = hn::Add(i1, i3), di1 = hn::Sub(i1, i3);
-      VStore(hn::Add(sr0, sr1), d, out, base + 0u);
-      VStore(hn::Add(si0, si1), d, out, base + 1u);
-      VStore(hn::Add(dr0, di1), d, out, base + 2u);
-      VStore(hn::Sub(di0, dr1), d, out, base + 3u);
-      VStore(hn::Sub(sr0, sr1), d, out, base + 4u);
-      VStore(hn::Sub(si0, si1), d, out, base + 5u);
-      VStore(hn::Sub(dr0, di1), d, out, base + 6u);
-      VStore(hn::Add(di0, dr1), d, out, base + 7u);
+      StoreCplxFin<kOrdered>(d, hn::Add(sr0, sr1), hn::Add(si0, si1), out, base, b, 0u, dk, w);
+      StoreCplxFin<kOrdered>(d, hn::Add(dr0, di1), hn::Sub(di0, dr1), out, base, b, 1u, dk, w);
+      StoreCplxFin<kOrdered>(d, hn::Sub(sr0, sr1), hn::Sub(si0, si1), out, base, b, 2u, dk, w);
+      StoreCplxFin<kOrdered>(d, hn::Sub(dr0, di1), hn::Add(di0, dr1), out, base, b, 3u, dk, w);
     }
     return;
   }
@@ -238,14 +264,14 @@ HWY_INLINE void CplxFinalizeFrom(D d,
       ComplexMul(d, r6, i6, VLoad(d, e, eb + 10u), VLoad(d, e, eb + 11u), r6, i6);
       ComplexMul(d, r7, i7, VLoad(d, e, eb + 12u), VLoad(d, e, eb + 13u), r7, i7);
       Dft8InReg<-1>(d, r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7);
-      VStore(r0, d, out, base + 0u);  VStore(i0, d, out, base + 1u);
-      VStore(r1, d, out, base + 2u);  VStore(i1, d, out, base + 3u);
-      VStore(r2, d, out, base + 4u);  VStore(i2, d, out, base + 5u);
-      VStore(r3, d, out, base + 6u);  VStore(i3, d, out, base + 7u);
-      VStore(r4, d, out, base + 8u);  VStore(i4, d, out, base + 9u);
-      VStore(r5, d, out, base + 10u); VStore(i5, d, out, base + 11u);
-      VStore(r6, d, out, base + 12u); VStore(i6, d, out, base + 13u);
-      VStore(r7, d, out, base + 14u); VStore(i7, d, out, base + 15u);
+      StoreCplxFin<kOrdered>(d, r0, i0, out, base, b, 0u, dk, w);
+      StoreCplxFin<kOrdered>(d, r1, i1, out, base, b, 1u, dk, w);
+      StoreCplxFin<kOrdered>(d, r2, i2, out, base, b, 2u, dk, w);
+      StoreCplxFin<kOrdered>(d, r3, i3, out, base, b, 3u, dk, w);
+      StoreCplxFin<kOrdered>(d, r4, i4, out, base, b, 4u, dk, w);
+      StoreCplxFin<kOrdered>(d, r5, i5, out, base, b, 5u, dk, w);
+      StoreCplxFin<kOrdered>(d, r6, i6, out, base, b, 6u, dk, w);
+      StoreCplxFin<kOrdered>(d, r7, i7, out, base, b, 7u, dk, w);
     }
     return;
   }
@@ -269,8 +295,7 @@ HWY_INLINE void CplxFinalizeFrom(D d,
     }
     DftWideInTile<-1>(d, tr, ti, w_twiddles);
     for (std::size_t q = 0; q < w; ++q) {
-      VStore(VLoad(d, tr, q), d, out, base + 2u * q);
-      VStore(VLoad(d, ti, q), d, out, base + 2u * q + 1u);
+      StoreCplxFin<kOrdered>(d, VLoad(d, tr, q), VLoad(d, ti, q), out, base, b, q, dk, w);
     }
   }
 }
@@ -283,18 +308,30 @@ HWY_NOINLINE void CplxFinalize(D d,
                                const T* HWY_RESTRICT e,
                                const double* HWY_RESTRICT w_twiddles,
                                T* HWY_RESTRICT tile_scratch) noexcept {
-  CplxFinalizeFrom(d, ncvec, PairsInOrder<T>{in, 2u * hn::Lanes(d)}, out, e, w_twiddles,
-                   tile_scratch);
+  CplxFinalizeFrom<false>(d, ncvec, PairsInOrder<T>{in, 2u * hn::Lanes(d)}, out, e, w_twiddles,
+                          tile_scratch);
 }
 
 template <class D, typename T = hn::TFromD<D>>
-HWY_NOINLINE void CplxPreprocess(D d,
-                                 std::size_t ncvec,
-                                 const T* HWY_RESTRICT in,
-                                 T* HWY_RESTRICT out,
-                                 const T* HWY_RESTRICT e,
-                                 const double* HWY_RESTRICT w_twiddles,
-                                 T* HWY_RESTRICT tile_scratch) noexcept {
+HWY_NOINLINE void CplxFinalizeOrdered(D d,
+                                      std::size_t ncvec,
+                                      const T* HWY_RESTRICT in,
+                                      T* HWY_RESTRICT out,
+                                      const T* HWY_RESTRICT e,
+                                      const double* HWY_RESTRICT w_twiddles,
+                                      T* HWY_RESTRICT tile_scratch) noexcept {
+  CplxFinalizeFrom<true>(d, ncvec, PairsInOrder<T>{in, 2u * hn::Lanes(d)}, out, e, w_twiddles,
+                         tile_scratch);
+}
+
+template <bool kOrdered, class D, typename T = hn::TFromD<D>>
+HWY_INLINE void CplxPreprocessImpl(D d,
+                                   std::size_t ncvec,
+                                   const T* HWY_RESTRICT in,
+                                   T* HWY_RESTRICT out,
+                                   const T* HWY_RESTRICT e,
+                                   const double* HWY_RESTRICT w_twiddles,
+                                   T* HWY_RESTRICT tile_scratch) noexcept {
   const std::size_t w = hn::Lanes(d);
   if (w == 1u) {
     for (std::size_t k = 0; k < 2u * ncvec; ++k) out[k] = in[k];
@@ -306,8 +343,9 @@ HWY_NOINLINE void CplxPreprocess(D d,
   if (w == 2u) {
     for (std::size_t b = 0; b < dk; ++b) {
       const std::size_t base = 4u * b, eb = 2u * b;
-      const auto a0r = VLoad(d, in, base + 0u), a0i = VLoad(d, in, base + 1u);
-      const auto a1r = VLoad(d, in, base + 2u), a1i = VLoad(d, in, base + 3u);
+      hn::VFromD<D> a0r, a0i, a1r, a1i;
+      LoadCplxPre<kOrdered>(d, in, base, b, 0u, dk, w, a0r, a0i);
+      LoadCplxPre<kOrdered>(d, in, base, b, 1u, dk, w, a1r, a1i);
       auto r0 = hn::Add(a0r, a1r), i0 = hn::Add(a0i, a1i);
       auto r1 = hn::Sub(a0r, a1r), i1 = hn::Sub(a0i, a1i);
       ComplexMulConj(d, r1, i1, VLoad(d, e, eb + 0u), VLoad(d, e, eb + 1u), r1, i1);
@@ -324,10 +362,11 @@ HWY_NOINLINE void CplxPreprocess(D d,
   if (w == 4u) {
     for (std::size_t b = 0; b < dk; ++b) {
       const std::size_t base = 8u * b, eb = 6u * b;
-      auto r0 = VLoad(d, in, base + 0u), i0 = VLoad(d, in, base + 1u);
-      auto r1 = VLoad(d, in, base + 2u), i1 = VLoad(d, in, base + 3u);
-      auto r2 = VLoad(d, in, base + 4u), i2 = VLoad(d, in, base + 5u);
-      auto r3 = VLoad(d, in, base + 6u), i3 = VLoad(d, in, base + 7u);
+      hn::VFromD<D> r0, i0, r1, i1, r2, i2, r3, i3;
+      LoadCplxPre<kOrdered>(d, in, base, b, 0u, dk, w, r0, i0);
+      LoadCplxPre<kOrdered>(d, in, base, b, 1u, dk, w, r1, i1);
+      LoadCplxPre<kOrdered>(d, in, base, b, 2u, dk, w, r2, i2);
+      LoadCplxPre<kOrdered>(d, in, base, b, 3u, dk, w, r3, i3);
       const auto sr0 = hn::Add(r0, r2), dr0 = hn::Sub(r0, r2);
       const auto sr1 = hn::Add(r1, r3), dr1 = hn::Sub(r1, r3);
       const auto si0 = hn::Add(i0, i2), di0 = hn::Sub(i0, i2);
@@ -354,14 +393,15 @@ HWY_NOINLINE void CplxPreprocess(D d,
   if (w == 8u) {
     for (std::size_t b = 0; b < dk; ++b) {
       const std::size_t base = 16u * b, eb = 14u * b;
-      auto r0 = VLoad(d, in, base + 0u),  i0 = VLoad(d, in, base + 1u);
-      auto r1 = VLoad(d, in, base + 2u),  i1 = VLoad(d, in, base + 3u);
-      auto r2 = VLoad(d, in, base + 4u),  i2 = VLoad(d, in, base + 5u);
-      auto r3 = VLoad(d, in, base + 6u),  i3 = VLoad(d, in, base + 7u);
-      auto r4 = VLoad(d, in, base + 8u),  i4 = VLoad(d, in, base + 9u);
-      auto r5 = VLoad(d, in, base + 10u), i5 = VLoad(d, in, base + 11u);
-      auto r6 = VLoad(d, in, base + 12u), i6 = VLoad(d, in, base + 13u);
-      auto r7 = VLoad(d, in, base + 14u), i7 = VLoad(d, in, base + 15u);
+      hn::VFromD<D> r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7;
+      LoadCplxPre<kOrdered>(d, in, base, b, 0u, dk, w, r0, i0);
+      LoadCplxPre<kOrdered>(d, in, base, b, 1u, dk, w, r1, i1);
+      LoadCplxPre<kOrdered>(d, in, base, b, 2u, dk, w, r2, i2);
+      LoadCplxPre<kOrdered>(d, in, base, b, 3u, dk, w, r3, i3);
+      LoadCplxPre<kOrdered>(d, in, base, b, 4u, dk, w, r4, i4);
+      LoadCplxPre<kOrdered>(d, in, base, b, 5u, dk, w, r5, i5);
+      LoadCplxPre<kOrdered>(d, in, base, b, 6u, dk, w, r6, i6);
+      LoadCplxPre<kOrdered>(d, in, base, b, 7u, dk, w, r7, i7);
       Dft8InReg<+1>(d, r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7);
       ComplexMulConj(d, r1, i1, VLoad(d, e, eb + 0u),  VLoad(d, e, eb + 1u),  r1, i1);
       ComplexMulConj(d, r2, i2, VLoad(d, e, eb + 2u),  VLoad(d, e, eb + 3u),  r2, i2);
@@ -390,8 +430,10 @@ HWY_NOINLINE void CplxPreprocess(D d,
   for (std::size_t b = 0; b < dk; ++b) {
     const std::size_t base = 2u * w * b, eb = 2u * (w - 1u) * b;
     for (std::size_t q = 0; q < w; ++q) {
-      VStore(VLoad(d, in, base + 2u * q), d, tr, q);
-      VStore(VLoad(d, in, base + 2u * q + 1u), d, ti, q);
+      hn::VFromD<D> rq, iq;
+      LoadCplxPre<kOrdered>(d, in, base, b, q, dk, w, rq, iq);
+      VStore(rq, d, tr, q);
+      VStore(iq, d, ti, q);
     }
     DftWideInTile<+1>(d, tr, ti, w_twiddles);
     for (std::size_t c = 1u; c < w; ++c) {
@@ -405,6 +447,28 @@ HWY_NOINLINE void CplxPreprocess(D d,
     TransposeByOctets(d, w, [&](std::size_t c) { return ti + c * w; },
                       [&](std::size_t j) { return out + (base + 2u * j + 1u) * w; });
   }
+}
+
+template <class D, typename T = hn::TFromD<D>>
+HWY_NOINLINE void CplxPreprocess(D d,
+                                 std::size_t ncvec,
+                                 const T* HWY_RESTRICT in,
+                                 T* HWY_RESTRICT out,
+                                 const T* HWY_RESTRICT e,
+                                 const double* HWY_RESTRICT w_twiddles,
+                                 T* HWY_RESTRICT tile_scratch) noexcept {
+  CplxPreprocessImpl<false>(d, ncvec, in, out, e, w_twiddles, tile_scratch);
+}
+
+template <class D, typename T = hn::TFromD<D>>
+HWY_NOINLINE void CplxPreprocessOrdered(D d,
+                                        std::size_t ncvec,
+                                        const T* HWY_RESTRICT in,
+                                        T* HWY_RESTRICT out,
+                                        const T* HWY_RESTRICT e,
+                                        const double* HWY_RESTRICT w_twiddles,
+                                        T* HWY_RESTRICT tile_scratch) noexcept {
+  CplxPreprocessImpl<true>(d, ncvec, in, out, e, w_twiddles, tile_scratch);
 }
 
 }  // namespace HWY_NAMESPACE
