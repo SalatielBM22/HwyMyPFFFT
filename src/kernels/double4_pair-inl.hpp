@@ -18,6 +18,7 @@
 
 #include <cstddef>
 
+#include "hwymypffft/plan.hpp"
 #include "src/kernels/simd_ops-inl.hpp"
 
 HWY_BEFORE_NAMESPACE();
@@ -73,6 +74,10 @@ HWY_INLINE Vec4D D4Add(Vec4D a, Vec4D b) noexcept {
 
 HWY_INLINE Vec4D D4Sub(Vec4D a, Vec4D b) noexcept {
   return {hn::Sub(a.lo, b.lo), hn::Sub(a.hi, b.hi)};
+}
+
+HWY_INLINE Vec4D D4Neg(Vec4D a) noexcept {
+  return {hn::Neg(a.lo), hn::Neg(a.hi)};
 }
 
 HWY_INLINE Vec4D D4MulS(Double2Vec s, Vec4D a) noexcept {
@@ -138,17 +143,19 @@ HWY_INLINE Vec4D D4Reverse(Double2Tag d2, Vec4D v) noexcept {
 }
 
 // Single-write real block 0 (blend only on .lo lane 0; .hi is purely complex)
-// followed by KB=2 aliasing-safe unrolled blocks + 1-block tail.
+// for kReal, or pure complex from block 0 for kComplex, followed by KB=2
+// aliasing-safe unrolled blocks + 1-block tail.
 template <typename D2 = Double2Tag>
 HWY_NOINLINE void ZConvolveAccumulateDouble4(const double* a,
                                              const double* b,
                                              double* out,
                                              std::size_t total_scalars,
-                                             double scale) noexcept {
+                                             double scale,
+                                             TransformKind kind = TransformKind::kReal) noexcept {
   const D2 d2;
   const Double2Vec vscale = hn::Set(d2, scale);
   std::size_t idx = 0u;
-  if (total_scalars >= 8u) {
+  if (kind == TransformKind::kReal && total_scalars >= 8u) {
     const Vec4D ar = D4Load(d2, a, 0u), ai = D4Load(d2, a, 1u);
     const Vec4D br = D4Load(d2, b, 0u), bi = D4Load(d2, b, 1u);
     Vec4D acc_r = D4Load(d2, out, 0u), acc_i = D4Load(d2, out, 1u);
@@ -200,11 +207,12 @@ HWY_NOINLINE void ZConvolveNoAccuDouble4(const double* a,
                                          const double* b,
                                          double* out,
                                          std::size_t total_scalars,
-                                         double scale) noexcept {
+                                         double scale,
+                                         TransformKind kind = TransformKind::kReal) noexcept {
   const D2 d2;
   const Double2Vec vscale = hn::Set(d2, scale);
   std::size_t idx = 0u;
-  if (total_scalars >= 8u) {
+  if (kind == TransformKind::kReal && total_scalars >= 8u) {
     const Vec4D ar = D4Load(d2, a, 0u), ai = D4Load(d2, a, 1u);
     const Vec4D br = D4Load(d2, b, 0u), bi = D4Load(d2, b, 1u);
     const auto lane0 = hn::FirstN(d2, 1u);

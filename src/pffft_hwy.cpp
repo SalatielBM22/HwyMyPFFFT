@@ -229,8 +229,9 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
 
   const std::size_t native_lanes = active_scalable_lanes<T>();
   const bool use_double4_proto =
-      std::is_same_v<T, double> && kind == TransformKind::kReal && n == 96u &&
-      HWY_DYNAMIC_DISPATCH(QuerySupportsDouble4Pair)();
+      std::is_same_v<T, double> &&
+      detail::UseDouble4Pair(n, kind, native_lanes,
+                             HWY_DYNAMIC_DISPATCH(QuerySupportsDouble4Pair)());
   const detail::KernelWidth width =
       use_double4_proto ? detail::KernelWidth::kNative
                         : detail::choose_kernel_width(n, kind, native_lanes);

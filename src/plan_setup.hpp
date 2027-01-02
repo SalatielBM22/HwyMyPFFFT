@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -314,14 +315,30 @@ inline void BuildPassPlan(std::size_t n_sub,
 inline constexpr std::size_t kSplitAboveBytes = std::size_t{512} << 10;
 inline constexpr std::size_t kSplitUpToBytes = std::size_t{16} << 20;
 
-// A real split adds a sweep of its own, to gather the input or to spread the
-// result. On the ARM64 phone that lost up to 24% at 0.75 to 1 MiB and gained
-// nothing reliable up to 2 MiB, so real arrays start splitting later there.
-#if HWY_ARCH_ARM_A64
-inline constexpr std::size_t kRealSplitAboveBytes = std::size_t{2} << 20;
-#else
+// With composed real splitting (SplitRealDeinComposed / SplitRealInterComposed
+// fusing the deinterleave/interleave sweep with the leaf ido == 1 pass), the
+// extra sweep overhead is eliminated, so real arrays use kSplitAboveBytes on
+// all architectures (verified on x86-64 EPYC 7763 and ARM64 Neoverse-V3).
 inline constexpr std::size_t kRealSplitAboveBytes = kSplitAboveBytes;
-#endif
+
+// Whether a double-precision plan on 128-bit AArch64 NEON (native_lanes == 2)
+// should use the logical 4-lane Double4Pair tier (2 x CappedTag<double, 2>).
+// Restricts dispatch to non-split sizes with odd v_2(N), where W = 4 turns an
+// even 2-adic valuation of n_sub = N/2 into an odd valuation of N/4 so (2,3)->6
+// or (2,4)->8 fusion eliminates one full FFT pass, leaving even-v_2(N) sizes
+// (64..1M, 960, 4800, 19200) and large split arrays untouched on native W = 2.
+constexpr bool UseDouble4Pair(std::size_t n,
+                              TransformKind kind,
+                              std::size_t native_lanes,
+                              bool supports_d4) noexcept {
+  if (!supports_d4 || native_lanes != 2u || n == 0u) return false;
+  const bool real = (kind == TransformKind::kReal);
+  const std::size_t min_mult = real ? 32u : 16u;
+  if ((n % min_mult) != 0u) return false;
+  if ((static_cast<unsigned>(std::countr_zero(n)) & 1u) == 0u) return false;
+  const std::size_t total_scalars = real ? n : (2u * n);
+  return total_scalars * sizeof(double) <= kSplitAboveBytes;
+}
 
 // The split_bytes of a plan whose array takes array_bytes.
 constexpr std::size_t SplitThreshold(std::size_t array_bytes, bool real) noexcept {
