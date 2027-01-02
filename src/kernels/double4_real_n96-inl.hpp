@@ -31,7 +31,7 @@ namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
 
-#if HWY_TARGET != HWY_SCALAR
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
 
 template <typename D2 = Double2Tag>
 HWY_NOINLINE void RadF6Double4(std::size_t l1,
@@ -417,7 +417,7 @@ HWY_INLINE Status TransformRealDouble4Proto(const double* input, double* output,
   return Status::kOk;
 }
 
-#endif  // HWY_TARGET != HWY_SCALAR
+#endif  // HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
 
 }  // namespace HWY_NAMESPACE
 }  // namespace hwymypffft

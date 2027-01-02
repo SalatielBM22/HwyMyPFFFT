@@ -35,7 +35,7 @@ inline constexpr bool kUseDouble4Pair =
     false;
 #endif
 
-#if HWY_TARGET != HWY_SCALAR
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
 
 using Double2Tag = hn::CappedTag<double, 2>;
 using Double2Vec = hn::VFromD<Double2Tag>;
@@ -43,6 +43,12 @@ using Double2Vec = hn::VFromD<Double2Tag>;
 struct Vec4D {
   Double2Vec lo;
   Double2Vec hi;
+  // Explicit constructors inherit HWY_BEFORE_NAMESPACE target attributes on Clang
+  // (implicitly defaulted constructors omit them and fail on ARM64 NEON).
+  HWY_INLINE Vec4D() noexcept {}
+  HWY_INLINE Vec4D(Double2Vec l, Double2Vec h) noexcept : lo(l), hi(h) {}
+  Vec4D(const Vec4D&) = default;
+  Vec4D& operator=(const Vec4D&) = default;
 };
 
 HWY_INLINE Vec4D D4Zero(Double2Tag d2) noexcept {
@@ -164,12 +170,12 @@ HWY_NOINLINE void ZConvolveAccumulateDouble4(const double* a,
     const Vec4D ar0 = D4Load(d2, a + idx, 0u), ai0 = D4Load(d2, a + idx, 1u);
     const Vec4D br0 = D4Load(d2, b + idx, 0u), bi0 = D4Load(d2, b + idx, 1u);
     Vec4D acc_r0 = D4Load(d2, out + idx, 0u), acc_i0 = D4Load(d2, out + idx, 1u);
+    ComplexMulAccScaled(d2, ar0.lo, ai0.lo, br0.lo, bi0.lo, vscale, acc_r0.lo, acc_i0.lo);
+    ComplexMulAccScaled(d2, ar0.hi, ai0.hi, br0.hi, bi0.hi, vscale, acc_r0.hi, acc_i0.hi);
+
     const Vec4D ar1 = D4Load(d2, a + idx, 2u), ai1 = D4Load(d2, a + idx, 3u);
     const Vec4D br1 = D4Load(d2, b + idx, 2u), bi1 = D4Load(d2, b + idx, 3u);
     Vec4D acc_r1 = D4Load(d2, out + idx, 2u), acc_i1 = D4Load(d2, out + idx, 3u);
-
-    ComplexMulAccScaled(d2, ar0.lo, ai0.lo, br0.lo, bi0.lo, vscale, acc_r0.lo, acc_i0.lo);
-    ComplexMulAccScaled(d2, ar0.hi, ai0.hi, br0.hi, bi0.hi, vscale, acc_r0.hi, acc_i0.hi);
     ComplexMulAccScaled(d2, ar1.lo, ai1.lo, br1.lo, bi1.lo, vscale, acc_r1.lo, acc_i1.lo);
     ComplexMulAccScaled(d2, ar1.hi, ai1.hi, br1.hi, bi1.hi, vscale, acc_r1.hi, acc_i1.hi);
 
@@ -214,14 +220,14 @@ HWY_NOINLINE void ZConvolveNoAccuDouble4(const double* a,
     idx = 8u;
   }
   for (; idx + 16u <= total_scalars; idx += 16u) {
+    Vec4D out_r0, out_i0, out_r1, out_i1;
     const Vec4D ar0 = D4Load(d2, a + idx, 0u), ai0 = D4Load(d2, a + idx, 1u);
     const Vec4D br0 = D4Load(d2, b + idx, 0u), bi0 = D4Load(d2, b + idx, 1u);
-    const Vec4D ar1 = D4Load(d2, a + idx, 2u), ai1 = D4Load(d2, a + idx, 3u);
-    const Vec4D br1 = D4Load(d2, b + idx, 2u), bi1 = D4Load(d2, b + idx, 3u);
-
-    Vec4D out_r0, out_i0, out_r1, out_i1;
     ComplexMulScaled(d2, ar0.lo, ai0.lo, br0.lo, bi0.lo, vscale, out_r0.lo, out_i0.lo);
     ComplexMulScaled(d2, ar0.hi, ai0.hi, br0.hi, bi0.hi, vscale, out_r0.hi, out_i0.hi);
+
+    const Vec4D ar1 = D4Load(d2, a + idx, 2u), ai1 = D4Load(d2, a + idx, 3u);
+    const Vec4D br1 = D4Load(d2, b + idx, 2u), bi1 = D4Load(d2, b + idx, 3u);
     ComplexMulScaled(d2, ar1.lo, ai1.lo, br1.lo, bi1.lo, vscale, out_r1.lo, out_i1.lo);
     ComplexMulScaled(d2, ar1.hi, ai1.hi, br1.hi, bi1.hi, vscale, out_r1.hi, out_i1.hi);
 
@@ -288,7 +294,7 @@ HWY_NOINLINE void ZConvolveZeroPhaseDouble4(const double* x,
   }
 }
 
-#endif  // HWY_TARGET != HWY_SCALAR
+#endif  // HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
 
 }  // namespace HWY_NAMESPACE
 }  // namespace hwymypffft
