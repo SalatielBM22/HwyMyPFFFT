@@ -36,6 +36,7 @@ HOT_PATTERNS = (
     "PassCplx", "RadF", "RadB", "CplxFinalize", "CplxPreprocess",
     "RealFinalize", "RealPreprocess", "RunReorder",
     "ZConvolveAccumulate", "ZConvolveNoAccu", "GatherBlocks", "SpreadBlocks",
+    "SplitReal",
 )
 
 AARCH64_MEM_OPS = (

@@ -325,7 +325,7 @@ bool test_double4_n96_real_proto() {
 template <class D, typename T = hn::TFromD<D>>
 bool test_real_finalize_ordered(D d) {
   namespace k = hwymypffft::HWY_NAMESPACE;
-  if constexpr (!k::kFuseRealFinalizeOrdered<D>) {
+  if constexpr (!k::kFuseRealOrdered<D>) {
     (void)d;
     return true;
   } else {

@@ -12,5 +12,6 @@
 
 #include "src/kernels/finalize_cplx-inl.hpp"
 #include "src/kernels/finalize_real-inl.hpp"
+#include "src/kernels/finalize_real_ordered-inl.hpp"
 
 #endif  // HWYMYPFFFT_KERNELS_FINALIZE_INL_HPP_
