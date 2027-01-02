@@ -51,18 +51,34 @@ HWY_INLINE void ZConvolveAccumulateKernel(D d,
     return;
   }
 
-  // Latch lane 0 of block 0 before vector loop (handles aliasing out == a/b).
-  const T ar0 = a[0];
-  const T ai0 = a[lanes];
-  const T br0 = b[0];
-  const T bi0 = b[lanes];
-  const T out_r0 = out[0];
-  const T out_i0 = out[lanes];
-
   const std::size_t block_stride = 2u * lanes;
   const auto vscale = hn::Set(d, scale);
+  std::size_t idx = 0u;
 
-  for (std::size_t idx = 0; idx + block_stride <= total_scalars; idx += block_stride) {
+  if (kind == TransformKind::kReal && total_scalars >= block_stride) {
+    // Block 0 of a real spectrum packs real DC in lane 0 of `r` and real
+    // Nyquist in lane 0 of `i`, which multiply independently rather than as a
+    // complex pair. Blend lane 0 in vector registers so block 0 is written once
+    // with full-width vector stores (avoiding scalar-over-vector STLF stalls).
+    const auto ar = hn::LoadU(d, a);
+    const auto ai = hn::LoadU(d, a + lanes);
+    const auto br = hn::LoadU(d, b);
+    const auto bi = hn::LoadU(d, b + lanes);
+    const auto acc_r = hn::LoadU(d, out);
+    const auto acc_i = hn::LoadU(d, out + lanes);
+
+    const auto lane0 = hn::FirstN(d, 1u);
+    const auto ar_br = hn::Mul(ar, br);
+    const auto ai_bi = hn::Mul(ai, bi);
+    const auto prod_r = hn::IfThenElse(lane0, ar_br, hn::NegMulAdd(ai, bi, ar_br));
+    const auto prod_i = hn::IfThenElse(lane0, ai_bi, hn::MulAdd(ai, br, hn::Mul(ar, bi)));
+
+    hn::StoreU(hn::MulAdd(prod_r, vscale, acc_r), d, out);
+    hn::StoreU(hn::MulAdd(prod_i, vscale, acc_i), d, out + lanes);
+    idx = block_stride;
+  }
+
+  for (; idx + block_stride <= total_scalars; idx += block_stride) {
     const auto ar = hn::LoadU(d, a + idx);
     const auto ai = hn::LoadU(d, a + idx + lanes);
     const auto br = hn::LoadU(d, b + idx);
@@ -74,11 +90,6 @@ HWY_INLINE void ZConvolveAccumulateKernel(D d,
 
     hn::StoreU(acc_r, d, out + idx);
     hn::StoreU(acc_i, d, out + idx + lanes);
-  }
-
-  if (kind == TransformKind::kReal) {
-    out[0] = out_r0 + ar0 * br0 * scale;
-    out[lanes] = out_i0 + ai0 * bi0 * scale;
   }
 }
 
@@ -105,15 +116,28 @@ HWY_INLINE void ZConvolveNoAccuKernel(D d,
     return;
   }
 
-  const T ar0 = a[0];
-  const T ai0 = a[lanes];
-  const T br0 = b[0];
-  const T bi0 = b[lanes];
-
   const std::size_t block_stride = 2u * lanes;
   const auto vscale = hn::Set(d, scale);
+  std::size_t idx = 0u;
 
-  for (std::size_t idx = 0; idx + block_stride <= total_scalars; idx += block_stride) {
+  if (kind == TransformKind::kReal && total_scalars >= block_stride) {
+    const auto ar = hn::LoadU(d, a);
+    const auto ai = hn::LoadU(d, a + lanes);
+    const auto br = hn::LoadU(d, b);
+    const auto bi = hn::LoadU(d, b + lanes);
+
+    const auto lane0 = hn::FirstN(d, 1u);
+    const auto ar_br = hn::Mul(ar, br);
+    const auto ai_bi = hn::Mul(ai, bi);
+    const auto prod_r = hn::IfThenElse(lane0, ar_br, hn::NegMulAdd(ai, bi, ar_br));
+    const auto prod_i = hn::IfThenElse(lane0, ai_bi, hn::MulAdd(ai, br, hn::Mul(ar, bi)));
+
+    hn::StoreU(hn::Mul(prod_r, vscale), d, out);
+    hn::StoreU(hn::Mul(prod_i, vscale), d, out + lanes);
+    idx = block_stride;
+  }
+
+  for (; idx + block_stride <= total_scalars; idx += block_stride) {
     const auto ar = hn::LoadU(d, a + idx);
     const auto ai = hn::LoadU(d, a + idx + lanes);
     const auto br = hn::LoadU(d, b + idx);
@@ -125,11 +149,6 @@ HWY_INLINE void ZConvolveNoAccuKernel(D d,
 
     hn::StoreU(out_r, d, out + idx);
     hn::StoreU(out_i, d, out + idx + lanes);
-  }
-
-  if (kind == TransformKind::kReal) {
-    out[0] = ar0 * br0 * scale;
-    out[lanes] = ai0 * bi0 * scale;
   }
 }
 

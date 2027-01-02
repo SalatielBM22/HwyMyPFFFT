@@ -181,6 +181,7 @@ struct Plan<T>::Impl {
   std::size_t n = 0;
   TransformKind kind = TransformKind::kReal;
   std::size_t lanes = 4;
+  SpectrumLayoutTag layout{};
   std::size_t ncvec = 0;
   std::size_t nf = 0;
   detail::KernelWidth width = detail::KernelWidth::kNative;
@@ -236,6 +237,7 @@ Status Plan<T>::try_create(std::size_t n, TransformKind kind, Plan& out_plan) no
   impl->n = n;
   impl->kind = kind;
   impl->lanes = effective_lanes;
+  impl->layout = SpectrumLayoutTag(n, effective_lanes, kind == TransformKind::kReal);
   impl->width = width;
   impl->kernels = resolve_kernels<T>(width);
   impl->ncvec = ((kind == TransformKind::kReal) ? (n / 2u) : n) / effective_lanes;
@@ -324,14 +326,7 @@ std::size_t Plan<T>::alignment_bytes() const noexcept {
 
 template <typename T>
 SpectrumLayoutTag Plan<T>::spectrum_layout() const noexcept {
-  if (!impl_) {
-    return SpectrumLayoutTag{};
-  }
-  return SpectrumLayoutTag{
-      impl_->n,
-      impl_->lanes,
-      impl_->kind == TransformKind::kReal,
-  };
+  return impl_ ? impl_->layout : SpectrumLayoutTag{};
 }
 
 template <typename T>
@@ -430,19 +425,21 @@ Status Plan<T>::zconvolve_accumulate(ConstUnorderedSpectrumView<T> dft_a,
                                        ConstUnorderedSpectrumView<T> dft_b,
                                        UnorderedSpectrumView<T> out,
                                        T scale) const noexcept {
-  if (!impl_ || dft_a.data == nullptr || dft_b.data == nullptr || out.data == nullptr) {
+  if (!impl_) [[unlikely]] {
     return Status::kNullPointer;
   }
-  const SpectrumLayoutTag expected = spectrum_layout();
-  if (!dft_a.is_valid_for(expected) ||
-      !dft_b.is_valid_for(expected) ||
-      !out.is_valid_for(expected)) {
+  if (dft_a.data == nullptr || dft_b.data == nullptr || out.data == nullptr) [[unlikely]] {
+    return Status::kNullPointer;
+  }
+  const std::uint64_t expected = impl_->layout.packed;
+  if (((dft_a.layout.packed ^ expected) |
+       (dft_b.layout.packed ^ expected) |
+       (out.layout.packed ^ expected)) != 0u) [[unlikely]] {
     return Status::kIncompatibleSpectrum;
   }
-  const std::size_t total_scalars = impl_->scratch_count;
 
-  impl_->kernels.zconvolve_accumulate(dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind,
-                                      scale);
+  impl_->kernels.zconvolve_accumulate(dft_a.data, dft_b.data, out.data, impl_->scratch_count,
+                                      impl_->kind, scale);
   return Status::kOk;
 }
 
@@ -451,19 +448,21 @@ Status Plan<T>::zconvolve_no_accu(ConstUnorderedSpectrumView<T> dft_a,
                                     ConstUnorderedSpectrumView<T> dft_b,
                                     UnorderedSpectrumView<T> out,
                                     T scale) const noexcept {
-  if (!impl_ || dft_a.data == nullptr || dft_b.data == nullptr || out.data == nullptr) {
+  if (!impl_) [[unlikely]] {
     return Status::kNullPointer;
   }
-  const SpectrumLayoutTag expected = spectrum_layout();
-  if (!dft_a.is_valid_for(expected) ||
-      !dft_b.is_valid_for(expected) ||
-      !out.is_valid_for(expected)) {
+  if (dft_a.data == nullptr || dft_b.data == nullptr || out.data == nullptr) [[unlikely]] {
+    return Status::kNullPointer;
+  }
+  const std::uint64_t expected = impl_->layout.packed;
+  if (((dft_a.layout.packed ^ expected) |
+       (dft_b.layout.packed ^ expected) |
+       (out.layout.packed ^ expected)) != 0u) [[unlikely]] {
     return Status::kIncompatibleSpectrum;
   }
-  const std::size_t total_scalars = impl_->scratch_count;
 
-  impl_->kernels.zconvolve_no_accu(dft_a.data, dft_b.data, out.data, total_scalars, impl_->kind,
-                                   scale);
+  impl_->kernels.zconvolve_no_accu(dft_a.data, dft_b.data, out.data, impl_->scratch_count,
+                                   impl_->kind, scale);
   return Status::kOk;
 }
 
@@ -471,17 +470,17 @@ template <typename T>
 Status Plan<T>::zconvert_zero_phase(ConstUnorderedSpectrumView<T> input,
                                     UnorderedSpectrumView<T> output,
                                     T scale) const noexcept {
-  if (!impl_) {
+  if (!impl_) [[unlikely]] {
     return Status::kNullPointer;
   }
-  if (impl_->kind != TransformKind::kReal) {
+  if (impl_->kind != TransformKind::kReal) [[unlikely]] {
     return Status::kInvalidArgument;
   }
-  if (input.data == nullptr || output.data == nullptr) {
+  if (input.data == nullptr || output.data == nullptr) [[unlikely]] {
     return Status::kNullPointer;
   }
-  const SpectrumLayoutTag expected = spectrum_layout();
-  if (!input.is_valid_for(expected) || !output.is_valid_for(expected)) {
+  const std::uint64_t expected = impl_->layout.packed;
+  if (((input.layout.packed ^ expected) | (output.layout.packed ^ expected)) != 0u) [[unlikely]] {
     return Status::kIncompatibleSpectrum;
   }
   // 1/N here, so that forward, convolve, backward has unit gain.
@@ -494,18 +493,19 @@ template <typename T>
 Status Plan<T>::zconvolve_zero_phase(ConstUnorderedSpectrumView<T> x,
                                      ConstUnorderedSpectrumView<T> zero_phase,
                                      UnorderedSpectrumView<T> out) const noexcept {
-  if (!impl_) {
+  if (!impl_) [[unlikely]] {
     return Status::kNullPointer;
   }
-  if (impl_->kind != TransformKind::kReal) {
+  if (impl_->kind != TransformKind::kReal) [[unlikely]] {
     return Status::kInvalidArgument;
   }
-  if (x.data == nullptr || zero_phase.data == nullptr || out.data == nullptr) {
+  if (x.data == nullptr || zero_phase.data == nullptr || out.data == nullptr) [[unlikely]] {
     return Status::kNullPointer;
   }
-  const SpectrumLayoutTag expected = spectrum_layout();
-  if (!x.is_valid_for(expected) || !zero_phase.is_valid_for(expected) ||
-      !out.is_valid_for(expected)) {
+  const std::uint64_t expected = impl_->layout.packed;
+  if (((x.layout.packed ^ expected) |
+       (zero_phase.layout.packed ^ expected) |
+       (out.layout.packed ^ expected)) != 0u) [[unlikely]] {
     return Status::kIncompatibleSpectrum;
   }
   impl_->kernels.zconvolve_zp(x.data, zero_phase.data, out.data, impl_->scratch_count);

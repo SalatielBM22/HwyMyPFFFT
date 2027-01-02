@@ -24,6 +24,7 @@ enum class TransformKind : std::uint8_t {
 // Smallest complex size; a real transform starts at 32.
 inline constexpr std::size_t kMinTransformSize = 16;
 inline constexpr std::size_t kMaxTransformSize = (std::size_t{1} << 26);
+static_assert(static_cast<std::uint64_t>(kMaxTransformSize) <= SpectrumLayoutTag::kMaxSizeN);
 
 [[nodiscard]] constexpr bool is_valid_transform_size(std::size_t n,
                                                      TransformKind kind) noexcept {

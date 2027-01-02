@@ -43,14 +43,23 @@ HWY_INLINE void ZConvertZeroPhaseKernel(D d, const T* in, T* out, std::size_t to
     }
     return;
   }
-  const T nyquist = in[lanes] * factor;  // before the loop overwrites it
+  const std::size_t block_stride = 2u * lanes;
   const auto vfactor = hn::Set(d, factor);
   const auto zero = hn::Zero(d);
-  for (std::size_t idx = 0; idx + 2u * lanes <= total; idx += 2u * lanes) {
+  std::size_t idx = 0u;
+  if (total >= block_stride) {
+    // Write block 0 once with full-width vector stores so the Nyquist lane is
+    // not patched by a scalar store (avoids STLF stalls on the following stage).
+    const auto in_r = hn::LoadU(d, in);
+    const auto in_i = hn::LoadU(d, in + lanes);
+    hn::StoreU(hn::Mul(in_r, vfactor), d, out);
+    hn::StoreU(hn::IfThenElseZero(hn::FirstN(d, 1u), hn::Mul(in_i, vfactor)), d, out + lanes);
+    idx = block_stride;
+  }
+  for (; idx + block_stride <= total; idx += block_stride) {
     hn::StoreU(hn::Mul(hn::LoadU(d, in + idx), vfactor), d, out + idx);
     hn::StoreU(zero, d, out + idx + lanes);
   }
-  out[lanes] = nyquist;
 }
 
 // out = x * zp, where zp comes from the kernel above. Any two may be the same.
@@ -69,15 +78,24 @@ HWY_INLINE void ZConvolveZeroPhaseKernel(D d, const T* x, const T* zp, T* out,
     }
     return;
   }
-  const T nyquist = x[lanes] * zp[lanes];
-  for (std::size_t idx = 0; idx + 2u * lanes <= total; idx += 2u * lanes) {
+  const std::size_t block_stride = 2u * lanes;
+  std::size_t idx = 0u;
+  if (total >= block_stride) {
+    const auto gain_r = hn::LoadU(d, zp);
+    const auto gain_i = hn::IfThenElse(hn::FirstN(d, 1u), hn::LoadU(d, zp + lanes), gain_r);
+    const auto xr = hn::LoadU(d, x);
+    const auto xi = hn::LoadU(d, x + lanes);
+    hn::StoreU(hn::Mul(xr, gain_r), d, out);
+    hn::StoreU(hn::Mul(xi, gain_i), d, out + lanes);
+    idx = block_stride;
+  }
+  for (; idx + block_stride <= total; idx += block_stride) {
     const auto gain = hn::LoadU(d, zp + idx);
     const auto xr = hn::LoadU(d, x + idx);
     const auto xi = hn::LoadU(d, x + idx + lanes);
     hn::StoreU(hn::Mul(xr, gain), d, out + idx);
     hn::StoreU(hn::Mul(xi, gain), d, out + idx + lanes);
   }
-  out[lanes] = nyquist;
 }
 
 template <typename T>
