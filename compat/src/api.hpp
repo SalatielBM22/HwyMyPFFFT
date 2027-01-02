@@ -141,31 +141,27 @@ void reorder(const Plan<T>& plan,
 
 template <typename T>
 void zconvolve_accumulate(const Plan<T>& plan, const T* a, const T* b, T* ab, T scale) noexcept {
-  static_cast<void>(plan.zconvolve_accumulate(plan.bind_spectrum(a), plan.bind_spectrum(b),
-                                              plan.bind_spectrum(ab), scale));
+  const SpectrumLayoutTag tag = plan.spectrum_layout();
+  static_cast<void>(plan.zconvolve_accumulate({a, tag}, {b, tag}, {ab, tag}, scale));
 }
 
 template <typename T>
 void zconvolve_scale(const Plan<T>& plan, const T* a, const T* b, T* ab, T scale) noexcept {
-  static_cast<void>(plan.zconvolve_no_accu(plan.bind_spectrum(a), plan.bind_spectrum(b),
-                                           plan.bind_spectrum(ab), scale));
+  const SpectrumLayoutTag tag = plan.spectrum_layout();
+  static_cast<void>(plan.zconvolve_no_accu({a, tag}, {b, tag}, {ab, tag}, scale));
 }
 
 // 0 on success and, as upstream, -1 for a setup they cannot use.
 template <typename T>
 int zconvert_zp(const Plan<T>& plan, const T* in, T* out, T scale) noexcept {
-  return plan.zconvert_zero_phase(plan.bind_spectrum(in), plan.bind_spectrum(out), scale) ==
-                 Status::kOk
-             ? 0
-             : -1;
+  const SpectrumLayoutTag tag = plan.spectrum_layout();
+  return plan.zconvert_zero_phase({in, tag}, {out, tag}, scale) == Status::kOk ? 0 : -1;
 }
 
 template <typename T>
 int zconvolve_zp(const Plan<T>& plan, const T* x, const T* zero_phase, T* out) noexcept {
-  return plan.zconvolve_zero_phase(plan.bind_spectrum(x), plan.bind_spectrum(zero_phase),
-                                   plan.bind_spectrum(out)) == Status::kOk
-             ? 0
-             : -1;
+  const SpectrumLayoutTag tag = plan.spectrum_layout();
+  return plan.zconvolve_zero_phase({x, tag}, {zero_phase, tag}, {out, tag}) == Status::kOk ? 0 : -1;
 }
 
 inline int min_fft_size(const pffft_transform_t& transform) noexcept {
