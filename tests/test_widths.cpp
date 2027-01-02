@@ -186,9 +186,150 @@ bool test_radix4_whole_lines(D d) {
   return true;
 }
 
+#if HWY_TARGET != HWY_SCALAR
+// Direct validation of the logical 4-lane double prototype (2 x CappedTag<double, 2>)
+// on any host with 2-lane double vectors (including x86-64), checking pass order,
+// unaligned ordered/unordered/in-place transforms, reorder, convolution (block-0
+// DC/Nyquist + aliasing + KB=2), and zero-phase filtering against upstream pffftd.
+bool test_double4_n96_real_proto() {
+  namespace k = hwymypffft::HWY_NAMESPACE;
+  constexpr std::size_t n = 96u;
+  constexpr std::size_t w = 4u;
+  constexpr std::size_t ncvec = (n / 2u) / w;
+  constexpr std::size_t n_sub = n / w;
+
+  int ifac[hwymypffft::detail::kIfacMaxSize]{};
+  hwymypffft::detail::PassGeom passes[hwymypffft::detail::kIfacMaxSize]{};
+  auto e_tw = hwy::AllocateAligned<double>(2u * ncvec * (w - 1u));
+  auto p_tw = hwy::AllocateAligned<double>(2u * ncvec + 4u);
+  auto scratch = hwy::AllocateAligned<double>(n);
+  std::memset(p_tw.get(), 0, (2u * ncvec + 4u) * sizeof(double));
+  hwymypffft::detail::InitFinalizeTwiddles<double>(n, ncvec, w, e_tw.get());
+  if (!hwymypffft::detail::InitRealTwiddles<double>(static_cast<int>(n_sub), p_tw.get(), ifac, w)) {
+    std::fprintf(stderr, "FAIL: double4 proto InitRealTwiddles(24)\n");
+    return false;
+  }
+  const std::size_t nf = static_cast<std::size_t>(ifac[1]);
+  hwymypffft::detail::BuildPassPlan(n_sub, ifac, false, passes);
+  if (nf != 2u || passes[0].ip != 4u || passes[0].l1 != 1u || passes[0].ido != 6u ||
+      passes[1].ip != 6u || passes[1].l1 != 4u || passes[1].ido != 1u) {
+    std::fprintf(stderr, "FAIL: double4 proto unexpected pass plan for n_sub=24\n");
+    return false;
+  }
+
+  // Offset by +1 double to verify unaligned LoadU/StoreU safety.
+  std::vector<double> in_raw(n + 3u, 0.0), out_raw(n + 3u, 0.0), rt_raw(n + 3u, 0.0);
+  std::vector<double> unord_raw(n + 3u, 0.0), reord_raw(n + 3u, 0.0), in2_raw(n + 3u, 0.0);
+  double* in = in_raw.data() + 1;
+  double* out = out_raw.data() + 1;
+  double* rt = rt_raw.data() + 1;
+  double* unord = unord_raw.data() + 1;
+  double* reord = reord_raw.data() + 1;
+  double* in2 = in2_raw.data() + 1;
+  for (std::size_t i = 0; i < n; ++i) {
+    in[i] = std::sin(0.17 * static_cast<double>(i) + 0.3);
+    in2[i] = std::cos(0.11 * static_cast<double>(i) - 0.4);
+  }
+
+  k::TransformRealDouble4Proto(in, out, scratch.get(), e_tw.get(), p_tw.get(), n, ncvec, nf,
+                               passes, hwymypffft::Direction::kForward, true);
+  k::TransformRealDouble4Proto(out, rt, scratch.get(), e_tw.get(), p_tw.get(), n, ncvec, nf,
+                               passes, hwymypffft::Direction::kBackward, true);
+  k::TransformRealDouble4Proto(in, unord, scratch.get(), e_tw.get(), p_tw.get(), n, ncvec, nf,
+                               passes, hwymypffft::Direction::kForward, false);
+  k::RunReorderDouble4(unord, reord, n, hwymypffft::Direction::kForward);
+
+  // In-place ordered forward + backward check.
+  std::vector<double> ip(in, in + n);
+  k::TransformRealDouble4Proto(ip.data(), ip.data(), scratch.get(), e_tw.get(), p_tw.get(), n,
+                               ncvec, nf, passes, hwymypffft::Direction::kForward, true);
+  if (std::memcmp(ip.data(), out, n * sizeof(double)) != 0 ||
+      std::memcmp(reord, out, n * sizeof(double)) != 0) {
+    std::fprintf(stderr, "FAIL: double4 proto in-place or reorder mismatch\n");
+    return false;
+  }
+
+  PFFFTD_Setup* pf = pffftd_new_setup(static_cast<int>(n), PFFFT_REAL);
+  double* pf_in = static_cast<double*>(pffftd_aligned_malloc(n * sizeof(double)));
+  double* pf_out = static_cast<double*>(pffftd_aligned_malloc(n * sizeof(double)));
+  double* pf_w = static_cast<double*>(pffftd_aligned_malloc(n * sizeof(double)));
+  std::memcpy(pf_in, in, n * sizeof(double));
+  pffftd_transform_ordered(pf, pf_in, pf_out, pf_w, PFFFT_FORWARD);
+
+  double sig = 0.0, err = 0.0, rt_err = 0.0, in_sq = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    sig += pf_out[i] * pf_out[i];
+    const double d = out[i] - pf_out[i];
+    err += d * d;
+    in_sq += in[i] * in[i];
+    const double drt = rt[i] / static_cast<double>(n) - in[i];
+    rt_err += drt * drt;
+  }
+  pffftd_aligned_free(pf_w);
+  pffftd_aligned_free(pf_out);
+  pffftd_aligned_free(pf_in);
+  pffftd_destroy_setup(pf);
+
+  const double snr = (err == 0.0) ? 350.0 : (10.0 * std::log10(sig / err));
+  const double rt_snr = (rt_err == 0.0) ? 350.0 : (10.0 * std::log10(in_sq / rt_err));
+  if (snr < 310.0 || rt_snr < 310.0) {
+    std::fprintf(stderr, "FAIL: double4 proto N=96 real SNR=%.2f rt_SNR=%.2f\n", snr, rt_snr);
+    return false;
+  }
+
+  // Verify spectral convolution (no_accu, accumulate, aliasing out==a) vs circular convolution.
+  std::vector<double> spec_b(n), conv_spec(n, 0.0), conv_time(n), acc_spec(n, 0.5);
+  k::TransformRealDouble4Proto(in2, spec_b.data(), scratch.get(), e_tw.get(), p_tw.get(), n, ncvec,
+                               nf, passes, hwymypffft::Direction::kForward, false);
+  const double scale = 1.0 / static_cast<double>(n);
+  k::ZConvolveNoAccuDouble4(unord, spec_b.data(), conv_spec.data(), n, scale);
+  std::vector<double> alias_spec(unord, unord + n);
+  k::ZConvolveNoAccuDouble4(alias_spec.data(), spec_b.data(), alias_spec.data(), n, scale);
+  k::ZConvolveAccumulateDouble4(unord, spec_b.data(), acc_spec.data(), n, scale);
+  k::TransformRealDouble4Proto(conv_spec.data(), conv_time.data(), scratch.get(), e_tw.get(),
+                               p_tw.get(), n, ncvec, nf, passes, hwymypffft::Direction::kBackward,
+                               false);
+  for (std::size_t i = 0; i < n; ++i) {
+    double ref = 0.0;
+    for (std::size_t j = 0; j < n; ++j) ref += in[j] * in2[(i + n - j) % n];
+    if (std::abs(conv_time[i] - ref) > 1e-11 ||
+        std::abs(alias_spec[i] - conv_spec[i]) > 1e-13 ||
+        std::abs(acc_spec[i] - (0.5 + conv_spec[i])) > 1e-13) {
+      std::fprintf(stderr, "FAIL: double4 proto zconvolve mismatch at %zu\n", i);
+      return false;
+    }
+  }
+
+  // Verify zero-phase convert + convolve on a symmetric linear-phase kernel.
+  std::vector<double> h(n, 0.0), H(n), Hzp(n), y_spec(n), y_time(n);
+  h[0] = 0.5;
+  h[1] = 0.25;
+  h[n - 1u] = 0.25;
+  k::TransformRealDouble4Proto(h.data(), H.data(), scratch.get(), e_tw.get(), p_tw.get(), n, ncvec,
+                               nf, passes, hwymypffft::Direction::kForward, false);
+  k::ZConvertZeroPhaseDouble4(H.data(), Hzp.data(), n, scale);
+  k::ZConvolveZeroPhaseDouble4(unord, Hzp.data(), y_spec.data(), n);
+  k::TransformRealDouble4Proto(y_spec.data(), y_time.data(), scratch.get(), e_tw.get(), p_tw.get(),
+                               n, ncvec, nf, passes, hwymypffft::Direction::kBackward, false);
+  for (std::size_t i = 0; i < n; ++i) {
+    const double ref = 0.5 * in[i] + 0.25 * in[(i + n - 1u) % n] + 0.25 * in[(i + 1u) % n];
+    if (std::abs(y_time[i] - ref) > 1e-11) {
+      std::fprintf(stderr, "FAIL: double4 proto zero-phase mismatch at %zu\n", i);
+      return false;
+    }
+  }
+  return true;
+}
+#endif
+
 }  // namespace
 
 int main() {
+#if HWY_TARGET != HWY_SCALAR
+  if constexpr (hn::MaxLanes(hn::CappedTag<double, 2>{}) == 2u) {
+    if (!test_double4_n96_real_proto()) return 1;
+  }
+#endif
   if (!test_radix4_whole_lines(hn::CappedTag<float, 4>{}) ||
       !test_radix4_whole_lines(hn::CappedTag<double, 2>{}) ||
       !test_radix4_whole_lines(hn::ScalableTag<float>{})) {

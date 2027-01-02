@@ -16,6 +16,7 @@
 #include <cstring>
 
 #include "src/kernels/convolve-inl.hpp"
+#include "src/kernels/double4_real_n96-inl.hpp"
 #include "src/kernels/finalize-inl.hpp"
 #include "src/kernels/radices_cplx-inl.hpp"
 #include "src/kernels/radices_real-inl.hpp"
@@ -44,6 +45,131 @@ std::size_t QueryCapped4Lanes() {
 
 inline const char* QueryTargetName() {
   return hwy::TargetName(HWY_TARGET);
+}
+
+inline bool QuerySupportsDouble4Pair() {
+  return kUseDouble4Pair;
+}
+
+inline Status TransformDouble4Proto(const double* in,
+                                    double* out,
+                                    double* scratch,
+                                    const double* e_twiddles,
+                                    const double* pass_twiddles,
+                                    const double* /*w_twiddles*/,
+                                    std::size_t n,
+                                    std::size_t ncvec,
+                                    std::size_t nf,
+                                    const detail::PassGeom* passes,
+                                    TransformKind /*kind*/,
+                                    Direction dir,
+                                    bool ordered,
+                                    std::size_t /*split_bytes*/) {
+#if HWY_TARGET != HWY_SCALAR
+  if constexpr (kUseDouble4Pair) {
+    return TransformRealDouble4Proto(in, out, scratch, e_twiddles, pass_twiddles, n, ncvec, nf,
+                                     passes, dir, ordered);
+  }
+#endif
+  (void)in;
+  (void)out;
+  (void)scratch;
+  (void)e_twiddles;
+  (void)pass_twiddles;
+  (void)n;
+  (void)ncvec;
+  (void)nf;
+  (void)passes;
+  (void)dir;
+  (void)ordered;
+  return Status::kInvalidArgument;
+}
+
+inline Status ReorderDouble4Proto(const double* HWY_RESTRICT in,
+                                  double* HWY_RESTRICT out,
+                                  std::size_t n,
+                                  TransformKind /*kind*/,
+                                  Direction dir) {
+#if HWY_TARGET != HWY_SCALAR
+  if constexpr (kUseDouble4Pair) {
+    return RunReorderDouble4(in, out, n, dir);
+  }
+#endif
+  (void)in;
+  (void)out;
+  (void)n;
+  (void)dir;
+  return Status::kInvalidArgument;
+}
+
+inline void ZConvolveAccDouble4Proto(const double* a,
+                                     const double* b,
+                                     double* out,
+                                     std::size_t total_scalars,
+                                     TransformKind /*kind*/,
+                                     double scale) {
+#if HWY_TARGET != HWY_SCALAR
+  if constexpr (kUseDouble4Pair) {
+    ZConvolveAccumulateDouble4(a, b, out, total_scalars, scale);
+    return;
+  }
+#endif
+  (void)a;
+  (void)b;
+  (void)out;
+  (void)total_scalars;
+  (void)scale;
+}
+
+inline void ZConvolveNoAccuDouble4Proto(const double* a,
+                                        const double* b,
+                                        double* out,
+                                        std::size_t total_scalars,
+                                        TransformKind /*kind*/,
+                                        double scale) {
+#if HWY_TARGET != HWY_SCALAR
+  if constexpr (kUseDouble4Pair) {
+    ZConvolveNoAccuDouble4(a, b, out, total_scalars, scale);
+    return;
+  }
+#endif
+  (void)a;
+  (void)b;
+  (void)out;
+  (void)total_scalars;
+  (void)scale;
+}
+
+inline void ZConvertZpDouble4Proto(const double* in,
+                                   double* out,
+                                   std::size_t total,
+                                   double factor) {
+#if HWY_TARGET != HWY_SCALAR
+  if constexpr (kUseDouble4Pair) {
+    ZConvertZeroPhaseDouble4(in, out, total, factor);
+    return;
+  }
+#endif
+  (void)in;
+  (void)out;
+  (void)total;
+  (void)factor;
+}
+
+inline void ZConvolveZpDouble4Proto(const double* x,
+                                    const double* zp,
+                                    double* out,
+                                    std::size_t total) {
+#if HWY_TARGET != HWY_SCALAR
+  if constexpr (kUseDouble4Pair) {
+    ZConvolveZeroPhaseDouble4(x, zp, out, total);
+    return;
+  }
+#endif
+  (void)x;
+  (void)zp;
+  (void)out;
+  (void)total;
 }
 
 template <typename T>
