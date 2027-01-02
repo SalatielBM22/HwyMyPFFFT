@@ -186,7 +186,7 @@ bool test_radix4_whole_lines(D d) {
   return true;
 }
 
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
 // Direct validation of the logical 4-lane double prototype (2 x CappedTag<double, 2>)
 // on any host with 2-lane double vectors (including x86-64), checking pass order,
 // unaligned ordered/unordered/in-place transforms, reorder, convolution (block-0
@@ -325,7 +325,7 @@ bool test_double4_n96_real_proto() {
 }  // namespace
 
 int main() {
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
   if constexpr (hn::MaxLanes(hn::CappedTag<double, 2>{}) == 2u) {
     if (!test_double4_n96_real_proto()) return 1;
   }

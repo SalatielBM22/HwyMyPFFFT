@@ -31,7 +31,7 @@ namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
 
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
 
 template <typename D2 = Double2Tag>
 HWY_NOINLINE void RadF6Double4(std::size_t l1,
@@ -220,26 +220,43 @@ HWY_NOINLINE void RadB6Double4(std::size_t l1,
   }
 }
 
+HWY_INLINE void RealFinalizeHalfD2(Double2Tag d2, Double2Vec r0, Double2Vec r1, Double2Vec r2,
+                                   Double2Vec r3, Double2Vec i0, Double2Vec i1, Double2Vec i2,
+                                   Double2Vec i3, const double* HWY_RESTRICT eb_ptr,
+                                   double* HWY_RESTRICT out_block, std::size_t lane_off) noexcept {
+  ComplexMul(d2, r1, i1, hn::LoadU(d2, eb_ptr + 0u + lane_off),
+             hn::LoadU(d2, eb_ptr + 4u + lane_off), r1, i1);
+  ComplexMul(d2, r2, i2, hn::LoadU(d2, eb_ptr + 8u + lane_off),
+             hn::LoadU(d2, eb_ptr + 12u + lane_off), r2, i2);
+  ComplexMul(d2, r3, i3, hn::LoadU(d2, eb_ptr + 16u + lane_off),
+             hn::LoadU(d2, eb_ptr + 20u + lane_off), r3, i3);
+  const Double2Vec sr0 = hn::Add(r0, r2), sr1 = hn::Add(r1, r3);
+  hn::StoreU(hn::Add(sr0, sr1), d2, out_block + 0u + lane_off);
+  hn::StoreU(hn::Sub(sr0, sr1), d2, out_block + 24u + lane_off);
+  const Double2Vec si0 = hn::Add(i0, i2), si1 = hn::Add(i1, i3);
+  hn::StoreU(hn::Add(si0, si1), d2, out_block + 4u + lane_off);
+  hn::StoreU(hn::Sub(si1, si0), d2, out_block + 28u + lane_off);
+  const Double2Vec dr0 = hn::Sub(r0, r2), di1 = hn::Sub(i3, i1);
+  hn::StoreU(hn::Add(dr0, di1), d2, out_block + 8u + lane_off);
+  hn::StoreU(hn::Sub(dr0, di1), d2, out_block + 16u + lane_off);
+  const Double2Vec dr1 = hn::Sub(r3, r1), di0 = hn::Sub(i0, i2);
+  hn::StoreU(hn::Sub(dr1, di0), d2, out_block + 12u + lane_off);
+  hn::StoreU(hn::Add(dr1, di0), d2, out_block + 20u + lane_off);
+}
+
 HWY_INLINE void RealFinalizeBlockD4(Double2Tag d2, Vec4D r0, Vec4D i0,
                                     const double* HWY_RESTRICT in_rest,
                                     const double* HWY_RESTRICT eb_ptr,
                                     double* HWY_RESTRICT out_block) noexcept {
-  Vec4D r1 = D4Load(d2, in_rest, 0u), i1 = D4Load(d2, in_rest, 1u);
-  Vec4D r2 = D4Load(d2, in_rest, 2u), i2 = D4Load(d2, in_rest, 3u);
-  Vec4D r3 = D4Load(d2, in_rest, 4u), i3 = D4Load(d2, in_rest, 5u);
+  Vec4D r1 = D4Load(d2, in_rest, 0u), r2 = D4Load(d2, in_rest, 2u), r3 = D4Load(d2, in_rest, 4u);
   D4Transpose4x4(d2, r0, r1, r2, r3);
+  Vec4D i1 = D4Load(d2, in_rest, 1u), i2 = D4Load(d2, in_rest, 3u), i3 = D4Load(d2, in_rest, 5u);
   D4Transpose4x4(d2, i0, i1, i2, i3);
-  D4ComplexMul(d2, r1, i1, D4Load(d2, eb_ptr, 0u), D4Load(d2, eb_ptr, 1u), r1, i1);
-  D4ComplexMul(d2, r2, i2, D4Load(d2, eb_ptr, 2u), D4Load(d2, eb_ptr, 3u), r2, i2);
-  D4ComplexMul(d2, r3, i3, D4Load(d2, eb_ptr, 4u), D4Load(d2, eb_ptr, 5u), r3, i3);
-  const Vec4D sr0 = D4Add(r0, r2), dr0 = D4Sub(r0, r2);
-  const Vec4D sr1 = D4Add(r1, r3), dr1 = D4Sub(r3, r1);
-  const Vec4D si0 = D4Add(i0, i2), di0 = D4Sub(i0, i2);
-  const Vec4D si1 = D4Add(i1, i3), di1 = D4Sub(i3, i1);
-  D4Store(D4Add(sr0, sr1), d2, out_block, 0u); D4Store(D4Add(si0, si1), d2, out_block, 1u);
-  D4Store(D4Add(dr0, di1), d2, out_block, 2u); D4Store(D4Sub(dr1, di0), d2, out_block, 3u);
-  D4Store(D4Sub(dr0, di1), d2, out_block, 4u); D4Store(D4Add(dr1, di0), d2, out_block, 5u);
-  D4Store(D4Sub(sr0, sr1), d2, out_block, 6u); D4Store(D4Sub(si1, si0), d2, out_block, 7u);
+  // Process .lo and .hi halves independently to keep peak live VREGS <= 20 (0 spills on NEON).
+  RealFinalizeHalfD2(d2, r0.lo, r1.lo, r2.lo, r3.lo, i0.lo, i1.lo, i2.lo, i3.lo, eb_ptr, out_block,
+                     0u);
+  RealFinalizeHalfD2(d2, r0.hi, r1.hi, r2.hi, r3.hi, i0.hi, i1.hi, i2.hi, i3.hi, eb_ptr, out_block,
+                     2u);
 }
 
 template <typename D2 = Double2Tag>
@@ -257,31 +274,59 @@ HWY_NOINLINE void RealFinalizeDouble4(std::size_t ncvec, const double* HWY_RESTR
   }
 }
 
+HWY_INLINE void RealPreprocessHalfD2(Double2Tag d2, const double* HWY_RESTRICT in_block,
+                                     const double* HWY_RESTRICT eb_ptr, std::size_t lane_off,
+                                     Double2Vec& r0, Double2Vec& r1, Double2Vec& r2, Double2Vec& r3,
+                                     Double2Vec& i0, Double2Vec& i1, Double2Vec& i2,
+                                     Double2Vec& i3) noexcept {
+  const Double2Vec a0 = hn::LoadU(d2, in_block + 0u + lane_off);
+  const Double2Vec b0 = hn::LoadU(d2, in_block + 4u + lane_off);
+  const Double2Vec a1 = hn::LoadU(d2, in_block + 8u + lane_off);
+  const Double2Vec b1 = hn::LoadU(d2, in_block + 12u + lane_off);
+  const Double2Vec a2 = hn::LoadU(d2, in_block + 16u + lane_off);
+  const Double2Vec b2 = hn::LoadU(d2, in_block + 20u + lane_off);
+  const Double2Vec a3 = hn::LoadU(d2, in_block + 24u + lane_off);
+  const Double2Vec b3 = hn::LoadU(d2, in_block + 28u + lane_off);
+  const Double2Vec sr0 = hn::Add(a0, a3), dr0 = hn::Sub(a0, a3);
+  const Double2Vec sr1 = hn::Add(a1, a2), dr1 = hn::Sub(a1, a2);
+  const Double2Vec si0 = hn::Add(b0, b3), di0 = hn::Sub(b0, b3);
+  const Double2Vec si1 = hn::Add(b1, b2), di1 = hn::Sub(b1, b2);
+  r0 = hn::Add(sr0, sr1);
+  r2 = hn::Sub(sr0, sr1);
+  r1 = hn::Sub(dr0, si1);
+  r3 = hn::Add(dr0, si1);
+  i0 = hn::Sub(di0, di1);
+  i2 = hn::Add(di0, di1);
+  i1 = hn::Sub(si0, dr1);
+  i3 = hn::Add(si0, dr1);
+  ComplexMulConj(d2, r1, i1, hn::LoadU(d2, eb_ptr + 0u + lane_off),
+                 hn::LoadU(d2, eb_ptr + 4u + lane_off), r1, i1);
+  ComplexMulConj(d2, r2, i2, hn::LoadU(d2, eb_ptr + 8u + lane_off),
+                 hn::LoadU(d2, eb_ptr + 12u + lane_off), r2, i2);
+  ComplexMulConj(d2, r3, i3, hn::LoadU(d2, eb_ptr + 16u + lane_off),
+                 hn::LoadU(d2, eb_ptr + 20u + lane_off), r3, i3);
+}
+
 HWY_INLINE void RealPreprocessBlockD4(Double2Tag d2, const double* HWY_RESTRICT in_block,
                                       const double* HWY_RESTRICT eb_ptr,
                                       double* HWY_RESTRICT out_block, bool first) noexcept {
-  Vec4D r0 = D4Load(d2, in_block, 0u), i0 = D4Load(d2, in_block, 1u);
-  Vec4D r1 = D4Load(d2, in_block, 2u), i1 = D4Load(d2, in_block, 3u);
-  Vec4D r2 = D4Load(d2, in_block, 4u), i2 = D4Load(d2, in_block, 5u);
-  Vec4D r3 = D4Load(d2, in_block, 6u), i3 = D4Load(d2, in_block, 7u);
-  const Vec4D sr0 = D4Add(r0, r3), dr0 = D4Sub(r0, r3);
-  const Vec4D sr1 = D4Add(r1, r2), dr1 = D4Sub(r1, r2);
-  const Vec4D si0 = D4Add(i0, i3), di0 = D4Sub(i0, i3);
-  const Vec4D si1 = D4Add(i1, i2), di1 = D4Sub(i1, i2);
-  r0 = D4Add(sr0, sr1); r2 = D4Sub(sr0, sr1);
-  r1 = D4Sub(dr0, si1); r3 = D4Add(dr0, si1);
-  i0 = D4Sub(di0, di1); i2 = D4Add(di0, di1);
-  i1 = D4Sub(si0, dr1); i3 = D4Add(si0, dr1);
-  D4ComplexMulConj(d2, r1, i1, D4Load(d2, eb_ptr, 0u), D4Load(d2, eb_ptr, 1u), r1, i1);
-  D4ComplexMulConj(d2, r2, i2, D4Load(d2, eb_ptr, 2u), D4Load(d2, eb_ptr, 3u), r2, i2);
-  D4ComplexMulConj(d2, r3, i3, D4Load(d2, eb_ptr, 4u), D4Load(d2, eb_ptr, 5u), r3, i3);
+  Vec4D r0, r1, r2, r3, i0, i1, i2, i3;
+  // Process .lo and .hi halves independently before transposing r then i (peak <= 20 VREGS).
+  RealPreprocessHalfD2(d2, in_block, eb_ptr, 0u, r0.lo, r1.lo, r2.lo, r3.lo, i0.lo, i1.lo, i2.lo,
+                       i3.lo);
+  RealPreprocessHalfD2(d2, in_block, eb_ptr, 2u, r0.hi, r1.hi, r2.hi, r3.hi, i0.hi, i1.hi, i2.hi,
+                       i3.hi);
+  const std::size_t off = first ? 0u : 2u;
   D4Transpose4x4(d2, r0, r1, r2, r3);
+  if (!first) D4Store(r0, d2, out_block, 0u);
+  D4Store(r1, d2, out_block, off + 0u);
+  D4Store(r2, d2, out_block, off + 2u);
+  D4Store(r3, d2, out_block, off + 4u);
   D4Transpose4x4(d2, i0, i1, i2, i3);
-  std::size_t o = 0u;
-  if (!first) { D4Store(r0, d2, out_block, o++); D4Store(i0, d2, out_block, o++); }
-  D4Store(r1, d2, out_block, o++); D4Store(i1, d2, out_block, o++);
-  D4Store(r2, d2, out_block, o++); D4Store(i2, d2, out_block, o++);
-  D4Store(r3, d2, out_block, o++); D4Store(i3, d2, out_block, o++);
+  if (!first) D4Store(i0, d2, out_block, 1u);
+  D4Store(i1, d2, out_block, off + 1u);
+  D4Store(i2, d2, out_block, off + 3u);
+  D4Store(i3, d2, out_block, off + 5u);
 }
 
 template <typename D2 = Double2Tag>
@@ -296,10 +341,11 @@ HWY_NOINLINE void RealPreprocessDouble4(std::size_t ncvec, const double* HWY_RES
     xi[q] = in[(2u * q + 1u) * 4u];
   }
   RealPreprocessBlockD4(d2, in, e, out + 4u, true);
+  // Edges write vectors 0 and (2*ncvec - 1), disjoint from blocks b = 1..dk-1.
+  RealPreprocessEdges4(xr, xi, out, out + (2u * ncvec - 1u) * 4u);
   for (std::size_t b = 1u; b < dk; ++b) {
     RealPreprocessBlockD4(d2, in + 32u * b, e + b * 24u, out + (8u * b - 1u) * 4u, false);
   }
-  RealPreprocessEdges4(xr, xi, out, out + (2u * ncvec - 1u) * 4u);
 }
 
 template <typename D2 = Double2Tag>
@@ -417,7 +463,7 @@ HWY_INLINE Status TransformRealDouble4Proto(const double* input, double* output,
   return Status::kOk;
 }
 
-#endif  // HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#endif  // HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
 
 }  // namespace HWY_NAMESPACE
 }  // namespace hwymypffft

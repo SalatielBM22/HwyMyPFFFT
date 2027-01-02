@@ -35,7 +35,7 @@ inline constexpr bool kUseDouble4Pair =
     false;
 #endif
 
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
 
 using Double2Tag = hn::CappedTag<double, 2>;
 using Double2Vec = hn::VFromD<Double2Tag>;
@@ -294,7 +294,7 @@ HWY_NOINLINE void ZConvolveZeroPhaseDouble4(const double* x,
   }
 }
 
-#endif  // HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#endif  // HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
 
 }  // namespace HWY_NAMESPACE
 }  // namespace hwymypffft

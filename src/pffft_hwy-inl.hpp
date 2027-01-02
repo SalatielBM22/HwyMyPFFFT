@@ -65,7 +65,7 @@ inline Status TransformDouble4Proto(const double* in,
                                     Direction dir,
                                     bool ordered,
                                     std::size_t /*split_bytes*/) {
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
   if constexpr (kUseDouble4Pair) {
     return TransformRealDouble4Proto(in, out, scratch, e_twiddles, pass_twiddles, n, ncvec, nf,
                                      passes, dir, ordered);
@@ -90,7 +90,7 @@ inline Status ReorderDouble4Proto(const double* HWY_RESTRICT in,
                                   std::size_t n,
                                   TransformKind /*kind*/,
                                   Direction dir) {
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
   if constexpr (kUseDouble4Pair) {
     return RunReorderDouble4(in, out, n, dir);
   }
@@ -108,7 +108,7 @@ inline void ZConvolveAccDouble4Proto(const double* a,
                                      std::size_t total_scalars,
                                      TransformKind /*kind*/,
                                      double scale) {
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
   if constexpr (kUseDouble4Pair) {
     ZConvolveAccumulateDouble4(a, b, out, total_scalars, scale);
     return;
@@ -127,7 +127,7 @@ inline void ZConvolveNoAccuDouble4Proto(const double* a,
                                         std::size_t total_scalars,
                                         TransformKind /*kind*/,
                                         double scale) {
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
   if constexpr (kUseDouble4Pair) {
     ZConvolveNoAccuDouble4(a, b, out, total_scalars, scale);
     return;
@@ -144,7 +144,7 @@ inline void ZConvertZpDouble4Proto(const double* in,
                                    double* out,
                                    std::size_t total,
                                    double factor) {
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
   if constexpr (kUseDouble4Pair) {
     ZConvertZeroPhaseDouble4(in, out, total, factor);
     return;
@@ -160,7 +160,7 @@ inline void ZConvolveZpDouble4Proto(const double* x,
                                     const double* zp,
                                     double* out,
                                     std::size_t total) {
-#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE
+#if HWY_TARGET != HWY_SCALAR && !HWY_HAVE_SCALABLE && !HWY_TARGET_IS_SVE
   if constexpr (kUseDouble4Pair) {
     ZConvolveZeroPhaseDouble4(x, zp, out, total);
     return;
