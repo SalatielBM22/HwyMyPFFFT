@@ -7,16 +7,16 @@ Every ratio here is **upstream PFFFT's median time divided by this library's**: 
 <!-- BENCH_SYNC:START -->
 ### CI arm64 · Neoverse-N2
 
-Commit `ef4c6b4`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53262099857](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53262099857).
+Commit `2897552`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53269260170](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53269260170).
 Files: [results.csv](ci/arm64/results.csv) · [manifest.json](ci/arm64/manifest.json) · [summary.md](ci/arm64/summary.md)
 
 Dispatch target `NEON_BF16`, geometric mean (lowest to highest) over all sizes:
 
 |  | float real | float complex | float convolution | double real | double complex |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| ratio | 1.00 (0.88–1.09) | **1.03** (0.92–1.12) | 1.00 (0.98–1.02) | 0.92 (0.80–0.98) | 0.95 (0.90–1.01) |
+| ratio | 0.99 (0.84–1.07) | **1.07** (0.98–1.12) | **1.01** (0.99–1.02) | 0.93 (0.81–0.99) | 0.98 (0.91–1.01) |
 
-A/A noise: median 0.22%, worst cell 3.6%.
+A/A noise: median 0.17%, worst cell 2.9%.
 
 ![Throughput: CI arm64 · Neoverse-N2](ci/arm64/throughput.png)
 
@@ -26,16 +26,16 @@ A/A noise: median 0.22%, worst cell 3.6%.
 
 ### CI x86-64 · AMD EPYC 7763 64-Core Processor
 
-Commit `ef4c6b4`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53262099857](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53262099857).
+Commit `2897552`, 2027-01-02, Ubuntu clang version 21.1.8 (6ubuntu1), 15 rounds, CI run [53269260170](https://github.com/SalatielBM22/HwyMyPFFFT/actions/runs/53269260170).
 Files: [results.csv](ci/x86-64/results.csv) · [manifest.json](ci/x86-64/manifest.json) · [summary.md](ci/x86-64/summary.md)
 
 Dispatch target `AVX2`, geometric mean (lowest to highest) over all sizes:
 
 |  | float real | float complex | float convolution | double real | double complex |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| ratio | **1.24** (0.88–1.62) | **1.27** (1.05–1.44) | **1.32** (0.92–2.03) | 0.81 (0.74–0.94) | 0.93 (0.69–1.15) |
+| ratio | **1.23** (0.86–1.56) | **1.25** (1.03–1.45) | **1.32** (1.01–2.42) | 0.80 (0.76–0.86) | 0.96 (0.76–1.23) |
 
-A/A noise: median 1.18%, worst cell 16.3%.
+A/A noise: median 1.01%, worst cell 9.1%.
 
 ![Throughput: CI x86-64 · AMD EPYC 7763 64-Core Processor](ci/x86-64/throughput.png)
 
